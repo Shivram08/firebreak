@@ -1,0 +1,29 @@
+# firebreak data stores, outside the kind cluster (docs/adr/0001).
+# Run via `make up` / `make down`, which pass --env-file .env.
+name: firebreak
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: firebreak_admin
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set in .env}
+      POSTGRES_DB: firebreak
+      GT_WRITER_PASSWORD: ${GT_WRITER_PASSWORD:?set in .env}
+      GT_READER_PASSWORD: ${GT_READER_PASSWORD:?set in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./postgres/sql:/firebreak-sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U firebreak_admin -d firebreak"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+
+volumes:
+  pgdata:

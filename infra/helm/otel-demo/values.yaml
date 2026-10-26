@@ -1,0 +1,54 @@
+# Overrides for open-telemetry/opentelemetry-demo 0.42.6 (app 3.1.0).
+# Checked against `helm show values` on 2026-10-26; re-check on any chart bump.
+
+components:
+  # The demo's own LLM agent stack: not a fault target, needs an external model
+  # key, and would put a second LLM inside the system under test.
+  agent: { enabled: false }
+  chatbot: { enabled: false }
+  mcp: { enabled: false }
+  # Docs site: not in any request path.
+  telemetry-docs: { enabled: false }
+
+  load-generator:
+    # Fixed, HTTP-only load. Browser (Playwright) users are memory-heavy and
+    # nondeterministic. The suite's user count is recorded in run metadata.
+    envOverrides:
+      - name: LOCUST_USERS
+        value: "5"
+      - name: LOCUST_BROWSER_TRAFFIC_ENABLED
+        value: "false"
+
+opentelemetry-collector:
+  extraEnvs:
+    - name: ES_COLLECTOR_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: es-collector-credentials
+          key: password
+  config:
+    exporters:
+      # The chart's `opensearch` exporter stays defined but unused: `null` here
+      # does not delete it (the collector chart merges config in a template).
+      elasticsearch:
+        endpoint: https://firebreak-es-http.elastic.svc:9200
+        user: sandbox-logs-writer
+        password: ${env:ES_COLLECTOR_PASSWORD}
+        # Sandbox-only: ECK's self-signed CA lives in another namespace.
+        tls:
+          insecure_skip_verify: true
+        logs_index: sandbox-logs
+        logstash_format:
+          enabled: true
+          prefix_separator: "-"
+          date_format: "%Y.%m.%d"
+    service:
+      pipelines:
+        logs:
+          exporters: [elasticsearch, debug]
+
+opensearch:
+  enabled: false
+
+grafana:
+  enabled: false

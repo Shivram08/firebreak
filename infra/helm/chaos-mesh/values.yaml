@@ -1,0 +1,14 @@
+# chaos-mesh/chaos-mesh 2.8.6 on kind: containerd runtime.
+chaosDaemon:
+  runtime: containerd
+  socketPath: /run/containerd/containerd.sock
+dashboard:
+  # The injector drives CRDs directly; no UI, less memory.
+  create: false
+controllerManager:
+  replicaCount: 1
+  # Only namespaces annotated chaos-mesh.org/inject=enabled can be faulted;
+  # scripts/sandbox.py annotates otel-demo and nothing else.
+  enableFilterNamespace: true
+dnsServer:
+  create: false

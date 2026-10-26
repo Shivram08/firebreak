@@ -1,0 +1,9 @@
+# elastic/eck-operator 3.5.0. Only watch the namespace that holds our cluster.
+managedNamespaces: ["elastic"]
+createClusterScopedResources: true
+resources:
+  requests: { cpu: 100m, memory: 150Mi }
+  limits: { cpu: "1", memory: 300Mi }
+# No telemetry phone-home from the sandbox.
+telemetry:
+  disabled: true
