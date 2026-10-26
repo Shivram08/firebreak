@@ -246,12 +246,14 @@ RBAC for `firebreak-remediator`:
 class IncidentState(TypedDict):
     incident_id: str
     alert: Alert
-    phase: Phase  # triage | investigate | challenge | decide | remediate | verify | closed | escalated
+    phase: (
+        Phase  # triage | investigate | challenge | decide | remediate | verify | closed | escalated
+    )
     hypotheses: Annotated[list[Hypothesis], merge_hypotheses]
     findings: Annotated[list[Finding], operator.add]
     round: int
     budget: BudgetUsage
-    decision: Decision | None          # no_action | escalate | remediate(action)
+    decision: Decision | None  # no_action | escalate | remediate(action)
     proposal: ActionProposal | None
     verification: Verification | None
     timeline: Annotated[list[TimelineEvent], operator.add]

@@ -1,0 +1,80 @@
+[project]
+name = "firebreak"
+version = "0.1.0"
+description = "Multi-agent incident responder for a Kubernetes sandbox, evaluated against ground-truth faults"
+authors = [
+    { name = "Shivram Nekkanti", email = "nekkantishiv@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "kubernetes>=37.0.1",
+    "psycopg[binary]>=3.3.6",
+    "pydantic>=2.14.1",
+    "pydantic-settings>=2.16.1",
+    "pyyaml>=6.0.3",
+    "structlog>=26.1.0",
+    "typer>=0.27.3",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.9,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.12",
+    "import-linter>=2.15",
+    "mypy>=2.4.0",
+    "pytest>=9.1.1",
+    "ruff>=0.17.2",
+    "testcontainers>=4.15.0",
+    "types-pyyaml>=6.0.12.20260906",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "T20", "S", "N", "ASYNC", "PT", "TID"]
+ignore = ["S603", "S607"]  # subprocess with fixed arg lists to kubectl/helm is intended
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+"scripts/**" = ["T20"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+mypy_path = "."
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = ["kubernetes.*", "testcontainers.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-m 'not live and not llm' --strict-markers"
+markers = [
+    "unit: fast, no I/O",
+    "integration: testcontainers, no cluster",
+    "live: needs `make up` (kind-firebreak)",
+    "llm: paid model calls; run only when asked",
+]
+
+[tool.importlinter]
+root_packages = ["firebreak", "faults"]
+
+[[tool.importlinter.contracts]]
+name = "Agents and tools never import the fault harness (hard rule 5)"
+type = "forbidden"
+source_modules = ["firebreak.agents", "firebreak.tools"]
+forbidden_modules = ["faults"]
+
+[tool.uv]
+link-mode = "copy"
