@@ -1,0 +1,33 @@
+# secrets and cluster credentials
+.env
+.env.*
+!.env.example
+*.kubeconfig
+kubeconfig*
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# local data and eval artifacts
+*.duckdb
+*.parquet
+spark-warehouse/
+eval/cassettes/**/raw/
+eval/results/**/tmp/
+
+# editors / os
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
