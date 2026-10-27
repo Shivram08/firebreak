@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+import base64
 import ipaddress
 import os
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +34,8 @@ class SandboxContextError(RuntimeError):
 class SandboxContext:
     name: str
     server: str
+    # base64 PEM from the kubeconfig cluster entry; None if the kubeconfig has none
+    ca_data: str | None = None
 
 
 def _kubeconfig_paths(kubeconfig: str | os.PathLike[str] | None) -> list[Path]:
@@ -93,7 +97,9 @@ def assert_sandbox_context(
         raise SandboxContextError(f"kube context {name!r} has no cluster server")
     if ALLOWED_CONTEXTS[name] and not _is_loopback(server):
         raise SandboxContextError(f"kube context {name!r} points at non-loopback server {server!r}")
-    return SandboxContext(name=name, server=server)
+    return SandboxContext(
+        name=name, server=server, ca_data=cluster.get("certificate-authority-data")
+    )
 
 
 def new_api_client(context: str = SANDBOX_CONTEXT) -> Any:
@@ -102,6 +108,28 @@ def new_api_client(context: str = SANDBOX_CONTEXT) -> Any:
 
     resolved = assert_sandbox_context(context)
     return config.new_client_from_config(context=resolved.name)  # type: ignore[no-untyped-call]
+
+
+def service_account_api_client(token: str, context: str = SANDBOX_CONTEXT) -> Any:
+    """An `ApiClient` that authenticates as a ServiceAccount (e.g. `firebreak-reader`).
+
+    Tool servers use this, never the admin kubeconfig, so RBAC on the
+    ServiceAccount is what limits them (hard rule 2). The guard still runs
+    first, and TLS is verified against the sandbox cluster's own CA.
+    """
+    from kubernetes import client  # imported late so nothing builds a client unguarded
+
+    resolved = assert_sandbox_context(context)
+    if not resolved.ca_data:
+        raise SandboxContextError(f"kube context {resolved.name!r} has no inline CA data")
+    ca = Path(tempfile.gettempdir()) / f"firebreak-{resolved.name}-ca.crt"
+    ca.write_bytes(base64.b64decode(resolved.ca_data))
+    cfg = client.Configuration()
+    cfg.host = resolved.server
+    cfg.ssl_ca_cert = str(ca)
+    cfg.api_key = {"authorization": token}
+    cfg.api_key_prefix = {"authorization": "Bearer"}
+    return client.ApiClient(cfg)
 
 
 def kubectl_cmd(*args: str, context: str = SANDBOX_CONTEXT) -> list[str]:

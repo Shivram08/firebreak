@@ -7,11 +7,15 @@ import pytest
 from testcontainers.community.postgres import PostgresContainer
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Run `async def` tests on anyio's plugin (already installed via mcp/httpx)."""
-    for item in items:
-        if isinstance(item, pytest.Function) and inspect.iscoroutinefunction(item.obj):
-            item.add_marker(pytest.mark.anyio)
+@pytest.hookimpl(tryfirst=True)
+def pytest_pycollect_makeitem(collector: pytest.Collector, name: str, obj: object) -> None:
+    """Run `async def` tests on anyio's plugin (already installed via mcp/httpx).
+
+    The mark goes on the function before collection so parametrization sees it;
+    adding it later (in collection_modifyitems) breaks parametrized async tests.
+    """
+    if name.startswith("test") and inspect.iscoroutinefunction(obj):
+        pytest.mark.anyio(obj)
 
 
 @pytest.fixture
