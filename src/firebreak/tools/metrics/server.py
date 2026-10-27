@@ -7,7 +7,6 @@ Every query is pinned to the sandbox namespace. Series about excluded services
 from __future__ import annotations
 
 import asyncio
-import itertools
 import statistics
 from datetime import timedelta
 from typing import Annotated, Literal
@@ -24,6 +23,7 @@ from firebreak.tools.common.services import ServiceRegistry
 from firebreak.tools.common.timerange import TimeRange, parse_range
 from firebreak.tools.metrics.baselines import AppDbSettings, BaselineStore
 from firebreak.tools.metrics.prom import Prometheus, check_pinned, points, step_for
+from firebreak.tools.metrics.queries import red_queries
 from firebreak.tools.metrics.schemas import (
     Anomaly,
     AnomalyResult,
@@ -38,10 +38,12 @@ MAX_WINDOW = timedelta(hours=6)
 MAX_SERIES = 10
 CARDINALITY_CAP = 50
 Z_THRESHOLD = 4.0
-CALLS = "traces_span_metrics_calls_total"
-BUCKETS = "traces_span_metrics_duration_milliseconds_bucket"
-# Scale floors keep a flat baseline (MAD = 0) from turning noise into huge z-scores.
-SCALE_FLOOR = {"rps": (0.1, 0.01), "error_ratio": (0.0, 0.01), "p95_ms": (0.1, 1.0)}
+# (relative to median, absolute) scale floors, so a flat baseline (MAD ~ 0) can't
+# turn noise into huge z-scores. p95 comes from histogram buckets (e.g. 10 -> 50 ms):
+# one slow request moves an interpolated p95 by tens of ms, so below ~25 ms the
+# latency scale isn't resolvable. With a 1 ms floor a healthy 5 ms service scored
+# z = 275 from one slow request.
+SCALE_FLOOR = {"rps": (0.1, 0.01), "error_ratio": (0.0, 0.01), "p95_ms": (0.25, 25.0)}
 
 Service = Annotated[str, Field(description="service name, e.g. checkout")]
 Start = Annotated[str, Field(description="UTC ISO-8601, e.g. 2026-10-27T05:30:00Z")]
@@ -63,20 +65,6 @@ INSTRUCTIONS = (
 MetricName = Literal["rps", "error_ratio", "p95_ms"]
 
 
-def red_queries(service: str, namespace: str) -> dict[str, str]:
-    sel = f'service_name="{service}",span_kind="SPAN_KIND_SERVER",k8s_namespace_name="{namespace}"'
-    total = f"sum(rate({CALLS}{{{sel}}}[2m]))"
-    errors = f'sum(rate({CALLS}{{{sel},status_code="STATUS_CODE_ERROR"}}[2m]))'
-    quantile = "histogram_quantile({q}, sum by (le) (rate(" + BUCKETS + "{{" + sel + "}}[2m])))"
-    return {
-        "rps": total,
-        "error_ratio": f"({errors} or 0 * {total}) / {total}",
-        "p50_ms": quantile.format(q=0.5),
-        "p95_ms": quantile.format(q=0.95),
-        "p99_ms": quantile.format(q=0.99),
-    }
-
-
 UNITS = {"rps": "req/s", "error_ratio": "ratio", "p50_ms": "ms", "p95_ms": "ms", "p99_ms": "ms"}
 
 
@@ -90,6 +78,38 @@ def summarize(pts: list[tuple[int, float]]) -> Summary | None:
         mean=float(f"{statistics.fmean(values):.4g}"),
         last=values[-1],
     )
+
+
+ZPoint = tuple[int, float, float]  # (seconds since start, value, robust z)
+
+
+def _episodes(zs: list[ZPoint]) -> list[list[ZPoint]]:
+    """Maximal runs of >= 2 consecutive points beyond |z| >= 4, all in one direction."""
+    runs: list[list[ZPoint]] = []
+    current: list[ZPoint] = []
+    for point in zs:
+        beyond = abs(point[2]) >= Z_THRESHOLD
+        same_side = bool(current) and (point[2] > 0) == (current[-1][2] > 0)
+        if beyond and (not current or same_side):
+            current.append(point)
+            continue
+        if len(current) >= 2:
+            runs.append(current)
+        current = [point] if beyond else []
+    if len(current) >= 2:
+        runs.append(current)
+    return runs
+
+
+def strongest_episode(zs: list[ZPoint]) -> list[ZPoint] | None:
+    """The sustained episode with the most extreme z. Reporting the first one instead
+    let an earlier, smaller perturbation hide a real fault's onset."""
+    runs = _episodes(zs)
+    return max(runs, key=lambda run: max(abs(p[2]) for p in run)) if runs else None
+
+
+def episodes_count(zs: list[ZPoint]) -> int:
+    return len(_episodes(zs))
 
 
 def robust_z(value: float, median: float, mad: float, metric: str) -> float:
@@ -174,19 +194,10 @@ def build_server(
             checked.append(metric)
             base = stored[metric]
             zs = [(t, v, robust_z(v, base.median, base.mad, metric)) for t, v in pts]
-            onset = next(
-                (
-                    a
-                    for a, b in itertools.pairwise(zs)
-                    if abs(a[2]) >= Z_THRESHOLD
-                    and abs(b[2]) >= Z_THRESHOLD
-                    and (a[2] > 0) == (b[2] > 0)
-                ),
-                None,
-            )
-            if onset is None:
+            episode = strongest_episode(zs)
+            if episode is None:
                 continue
-            extreme = max(zs, key=lambda x: abs(x[2]))
+            onset, extreme = episode[0], max(episode, key=lambda x: abs(x[2]))
             anomalies.append(
                 Anomaly(
                     metric=metric,
@@ -195,6 +206,7 @@ def build_server(
                     robust_z=round(extreme[2], 1),
                     baseline_median=float(f"{base.median:.4g}"),
                     observed_extreme=extreme[1],
+                    episodes=episodes_count(zs),
                 )
             )
         any_base = next(iter(stored.values()))

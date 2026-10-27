@@ -12,8 +12,9 @@ from firebreak.tools.common.guard import MAX_RESULT_BYTES
 from firebreak.tools.common.services import ServiceRegistry
 from firebreak.tools.metrics.baselines import Baseline
 from firebreak.tools.metrics.prom import check_pinned, points, selectors, step_for
+from firebreak.tools.metrics.queries import red_queries
 from firebreak.tools.metrics.schemas import AnomalyResult, PromQLResult, RedResult
-from firebreak.tools.metrics.server import build_server, red_queries, robust_z
+from firebreak.tools.metrics.server import build_server, robust_z
 
 pytestmark = pytest.mark.unit
 
@@ -90,7 +91,9 @@ def test_points_drop_nan_and_round() -> None:
 def test_robust_z_floors_flat_baselines() -> None:
     # MAD 0 would make any wiggle infinite; the floor keeps a 1-point error blip modest.
     assert robust_z(0.02, 0.0, 0.0, "error_ratio") == pytest.approx(2.0)
-    assert robust_z(500, 50, 0.0, "p95_ms") == pytest.approx(90.0)
+    assert robust_z(500, 50, 0.0, "p95_ms") == pytest.approx(18.0)  # floor 25 ms
+    # healthy 5 ms service, one slow request lifts p95 to 45 ms: not anomalous
+    assert abs(robust_z(45, 5.2, 0.4, "p95_ms")) < 4
 
 
 class FakeProm:
@@ -247,3 +250,20 @@ async def test_query_promql_rejects_unpinned_before_querying() -> None:
     prom = FakeProm({}, tree=_selector("up", []), raw=[{"metric": {}, "values": []}])
     out = await _call(_server(prom), "query_promql", {"expr": "up", **WINDOW})
     assert out["code"] == "forbidden_query"
+
+
+async def test_detect_anomalies_reports_the_strongest_episode_not_the_first() -> None:
+    # A small sustained bump early, then the real incident later in the window.
+    latency = [20.0] * 10 + [150.0] * 5 + [20.0] * 15 + [900.0] * 30
+    prom = FakeProm({"histogram_quantile(0.95": latency})
+    out = AnomalyResult.model_validate(
+        await _call(
+            _server(prom, {"p95_ms": _baseline("p95_ms", 20, 3)}),
+            "detect_anomalies",
+            {"service": "checkout", **WINDOW},
+        )
+    )
+    (anomaly,) = out.anomalies
+    assert anomaly.onset == START + timedelta(seconds=30 * 30)  # the 900 ms episode
+    assert anomaly.episodes == 2
+    assert anomaly.observed_extreme == 900.0

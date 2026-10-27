@@ -16,7 +16,7 @@ import httpx
 import typer
 
 from firebreak.common.config import servers_config
-from firebreak.tools.metrics.server import red_queries
+from firebreak.tools.metrics.queries import red_queries
 from pipelines.common import DUCKDB_PATH, WAREHOUSE, backend, spark, window
 
 app = typer.Typer()

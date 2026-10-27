@@ -18,12 +18,10 @@ import httpx
 
 from firebreak.tools.common.errors import ErrorCode, fail
 from firebreak.tools.common.retry import DEFAULT_TIMEOUT, with_retry
+from firebreak.tools.logs.fields import BODY_FIELD, INDEX, SERVICE_FIELD
 
 API_KEY_ENV = "FIREBREAK_ES_API_KEY"
 CA_ENV = "FIREBREAK_ES_CA"
-INDEX = "sandbox-logs-*"
-SERVICE_FIELD = "resource.attributes.service.name"
-BODY_FIELD = "body.text"
 
 # OTel severity numbers, with severity_text fallbacks: SDKs disagree on the text
 # (INFO/info/Information, WARN/Warning, error/Error) and some set only one field.

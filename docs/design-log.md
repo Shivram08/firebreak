@@ -154,3 +154,43 @@ Bugs found by live probes:
 - psycopg async can't run on Windows' default ProactorEventLoop; baselines use the sync driver in a thread.
 - MCP evaluates tool annotations against module globals, so annotations can't reference closure variables (they must be module-level).
 - **ES reports green before its built-in component templates exist**, so a template composed of them is rejected with 400. `make up` had this latent race and won it twice by luck. Both `make up` and the test now wait for the components.
+
+## 2026-10-27: P1 topology, knowledge, pipelines
+
+topology:
+- `pipelines/build_topology`: Jaeger dependencies → edges with the **callee's** server-side error ratio and p95 (Jaeger has no per-edge stats; documented approximation). Self-loops and excluded services dropped (30 raw edges → 14). Atomic snapshot replace; `Meta` node holds `snapshot_at`.
+- Server: fixed parameterized queries only, READ sessions (ADR 0003). Tested statically (no write clauses) and against Neo4j 5.26.12, where a write in a READ session raises.
+- Bugs: (1) `MATCH ... DELETE WITH 1 UNWIND ... CREATE` produced zero rows on an empty graph and **silently wrote nothing**, while the pipeline still reported "14 edges". Now separate statements in one write transaction, plus a stored-count check that raises on mismatch. (2) `errors / total` returned nothing for services with no error series, so their stats were blank; fixed with `or 0 * total`, the same pattern as the metrics server.
+- **cart and quote had no `k8s_namespace_name`.** `k8s_attributes` couldn't associate their pods, so every namespace-pinned tool query returned no data for them (alerts still worked: they don't pin). The collector now inserts `k8s.namespace.name=otel-demo` only where it's missing; Chaos Mesh pod metrics keep `chaos-mesh` (verified).
+
+knowledge:
+- Qdrant v1.20.0 with **native read-only API key**: no key 401, read-only key read 200 / write 403. The search tools hold only that key; `write_postmortem` uses the full key and touches only `postmortems`. Postmortem fields are scrubbed on write.
+- 7 runbooks (one per fault class; Symptoms / How to confirm / Safe actions / Escalate when), written as generic SRE guidance. `tests/unit/test_knowledge.py` fails if any runbook mentions fault mechanisms (chaos, flagd, inject, ...) or any concrete catalog value (images, env values, change-causes, flag names).
+- fastembed bge-small-en-v1.5 (384-d). Retrieval probe, one plain-words symptom per class: **top-1 6/7, top-3 7/7**. The miss: "zero ready replicas" also matches transient_crash. Not tuned, to avoid fitting the runbooks to my own probe.
+
+pipelines (container, ADR 0002, now `python:3.12-slim` + JDK 17, pins from uv.lock):
+- First run of `export_metrics` and `log_templates` failed in the container on `mcp` and `tenacity` imports: the jobs reached server modules for shared constants. Fixed by moving `red_queries` and the ES field names into dependency-free modules, plus a new **import-linter contract** forbidding the Spark job modules from importing the server stack. The failure was initially hidden: the run reported success because a `grep` in my command masked the exit code.
+- `log_templates` then failed converting fractional-ms epoch timestamps: ns precision → Arrow `timestamp[us]` is an unsafe truncation. Now rounded to whole µs; the unit test uses fractional ms.
+- Live run: warmup 19:17–19:42Z (verified fault-free from ground truth); 3,822 points for 13 services; 39 baseline rows; 55,973 lines → 44 templates (15 miners, which load on the host); 14 edges; 28 runbook sections.
+- **detect_anomalies false positive fixed.** On a healthy window, shipping's p95 showed z = 275. Its baseline is 5.2 ms with MAD 0.4, but its histogram jumps from the 10 ms to the 50 ms bucket, so one slow request moves the interpolated p95 by tens of ms, and the 1 ms scale floor magnified that. The p95 floor is now max(1.4826·MAD, 25% of median, 25 ms): below ~25 ms these buckets can't resolve latency. A judgment call, recorded here. (The "healthy" window also overlapped my pipeline runs loading the host; shipping p95 drifted to 7–45 ms, a perturbation but not an incident.)
+- **First-episode onset hid real faults.** `detect_anomalies` reported the *first* sustained run in a window, so an earlier, smaller perturbation masked a fault: product-catalog saturation injected at 20:12 was reported with onset 20:02. It now reports the episode containing the most extreme z, plus an `episodes` count. Unit-tested with a small bump followed by a large incident.
+- **Clean verification** (12 min after the last fault cleared, no pipeline load): healthy 10-minute windows for shipping, product-catalog, checkout, and frontend show **no anomalies**. With `resource_saturation-product-catalog` injected at 20:26:47: product-catalog p95 up, onset 20:27:46 (59 s later), z = 27, 1 episode; its caller frontend flagged at the same onset, z = 29.6.
+- **Eval-protocol rule: pipelines perturb the sandbox.** While `log_templates` and the ES scroll ran, several services' p95 rose enough to register as anomalies. Never run `make pipelines` (or image builds) during a warmup or eval window. Run them before the warmup, then wait for the windows to drain.
+
+Tooling:
+- **`make servers` was broken.** A one-command Typer app treats that command as the app itself and rejects the `run` subcommand the Makefile passes. Fixed with an explicit callback. Verified: `make servers` starts all five servers with minted credentials (5/5 listening within ~8 s), and `scripts/tool_playground.py` lists every tool and calls one per server over streamable HTTP.
+- The playground first reported `get_red` at 16 KB, but that was its own `indent=2` output. It now reports compact size, the guard's measure: `get_red` 3.4–3.6 KB, a 6-hour `query_promql` 7.0 KB.
+
+Carried into P2:
+- Run pipelines before the warmup, not during it (above), and start eval runs from a freshly built cluster.
+- Seed baselines and log miners from that run's own clean warmup window.
+
+## 2026-10-27: Phase 1 complete
+
+Exit criteria (design §11, P1), all met:
+- **Five read servers** with their required tests (16 tools in all): unit tests over fakes, integration tests against real Elasticsearch 9.5.5, Prometheus 3.14, Neo4j 5.26.12, Qdrant 1.20, and k3s 1.35.8, and a shared convention test (every tool guarded, cost documented, returns `Model | ToolError`). Live security tests: k8s_read leaks nothing during Chaos Mesh faults; RBAC.
+- **Pipelines run** (`make pipelines`): export_metrics, baselines, log_templates (PySpark in the container), build_topology, index_runbooks. Their outputs are consumed by the tools: baselines by detect_anomalies, miners by the logs server.
+- **A runbook per fault class**, indexed (7 runbooks, 28 sections).
+- **`scripts/tool_playground.py`** calls any tool by hand over HTTP against `make servers`.
+
+Test totals: 205 default (unit + integration) and 40 live, all passing; `make lint` clean, with two import-linter contracts.

@@ -24,7 +24,8 @@ def test_train_groups_templates_and_saves_a_seedable_miner(
     group = pd.DataFrame(
         {
             "service": "checkout",
-            "ts": [1_793_000_000_000 + i * 1000 for i in range(35)],
+            # fractional epoch ms, as the otel mapping stores them
+            "ts": [1_793_000_000_000.127650 + i * 1000 for i in range(35)],
             "body": lines,
         }
     )
@@ -39,6 +40,8 @@ def test_train_groups_templates_and_saves_a_seedable_miner(
     }
     assert sorted(out["count"]) == [5, 30]
     assert out["first_seen"].min() < out["last_seen"].max()
+    # whole microseconds, so Spark/Arrow can take it without unsafe truncation
+    assert all(ts.nanosecond == 0 for ts in out["first_seen"])
     # The logs server seeds from the saved miner, so online ids match offline ones.
     saved = pickle.loads((tmp_path / "checkout.pkl").read_bytes())  # noqa: S301 - written by this test
     seeded = templates.seeded_miner("checkout")
@@ -57,3 +60,18 @@ def test_host_url_rewrites_only_inside_the_container(monkeypatch: pytest.MonkeyP
 def test_build_edges_keeps_missing_stats_as_none() -> None:
     (edge,) = build_edges([{"parent": "a", "child": "b", "callCount": 60}], {}, 600, frozenset())
     assert (edge.rps, edge.error_ratio, edge.p95_ms) == (0.1, None, None)
+
+
+def test_playground_resolves_relative_times() -> None:
+    from datetime import UTC, datetime
+
+    from scripts.tool_playground import resolve_times
+
+    now = datetime(2026, 10, 27, 12, 0, tzinfo=UTC)
+    out = resolve_times({"start": "-30m", "end": "now", "service": "checkout", "depth": 2}, now)
+    assert out == {
+        "start": "2026-10-27T11:30:00+00:00",
+        "end": "2026-10-27T12:00:00+00:00",
+        "service": "checkout",
+        "depth": 2,
+    }

@@ -42,6 +42,12 @@ SERVER_MODULES = {
 app = typer.Typer(no_args_is_help=True)
 
 
+@app.callback()
+def _servers() -> None:
+    """MCP tool servers. (A callback keeps `run` a real subcommand: a one-command
+    Typer app otherwise treats it as the main command and rejects `run`.)"""
+
+
 def _kubectl(*args: str) -> str:
     return subprocess.run(
         kubectl_cmd(*args), capture_output=True, text=True, encoding="utf-8", check=True, timeout=60

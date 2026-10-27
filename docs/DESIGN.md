@@ -133,22 +133,25 @@ Access is split by role:
 | Elasticsearch | Sandbox logs in `sandbox-logs-*`; firebreak's own logs in `firebreak-*` | OTel collectors | logs server (sandbox indices only) |
 | Prometheus | Live metrics, including span-derived RED metrics | demo chart | metrics server, verifier |
 | BigQuery / DuckDB | `metrics_history`, `eval_runs`, `eval_events` | pipelines, eval runner | baselines, verifier pre-period, reports |
-| Neo4j | `(:Service)-[:CALLS {rps, error_ratio, p95_ms, snapshot_at}]->(:Service)` | `build_topology` | topology server, policy, verifier |
-| Qdrant | `runbooks`, `postmortems` | runbook indexer, scribe | knowledge server |
+| Neo4j | `(:Service)-[:CALLS {calls, rps, error_ratio, p95_ms, snapshot_at}]->(:Service)`; `(:Meta {key: 'topology', snapshot_at, edges})` | `build_topology` | topology server, policy, verifier |
+| Qdrant | `runbooks`, `postmortems` (bge-small-en-v1.5, 384-d, cosine) | runbook indexer, scribe | knowledge server (read-only API key for search) |
 | Postgres | `app` (incidents, findings, evidence, actions, approvals, audit, baselines), `lg` (checkpoints, store), `memory`, `ground_truth` | API, graph, harness | per role |
 
 Pipelines:
 
-- **`export_metrics`** (PySpark): runs Prometheus `query_range` for a fixed metric list, writes Parquet, and loads it into `metrics_history`. That table is in BigQuery in the cloud and DuckDB locally.
-- **`baselines`** (PySpark): computes per-service, per-metric robust statistics (median, MAD, p95). These come from the clean warmup window at the start of each run, never from labels. Output goes to `app.baselines`.
-- **`log_templates`** (PySpark):
-  1. Export from Elasticsearch to Parquet.
-  2. Group by service.
-  3. Run Drain3 via `applyInPandas`.
-  4. Write a template table and persisted miner state. The logs server uses that state to map new lines to templates online.
-- **`build_topology`** (plain Python): derives service-to-service edges from the Jaeger API, or from span metrics with client/server labels, whichever the demo version supports cleanly. Writes a Neo4j snapshot every 5 minutes during runs.
+PySpark jobs run in a Linux container (`pipelines/Dockerfile`, ADR 0002); `make pipelines` runs them all, then the host jobs.
 
-The collector's Elasticsearch exporter config and the topology source both need checking against current docs before implementation.
+- **`export_metrics`** (PySpark): runs Prometheus `query_range` for each service's RED series (`rps`, `error_ratio`, `p95_ms`), using exactly the metrics server's `red_queries`, and appends Parquet partitioned by date. Locally, `metrics_history` is a DuckDB view over that Parquet (`.firebreak/warehouse.duckdb`); in the cloud it is a BigQuery table.
+- **`baselines`** (PySpark): computes per-service, per-metric median, MAD, and p95 (exact percentiles) from `metrics_history`, for an explicit clean warmup window (`--warmup-start/--warmup-end`), never from labels. Services with fewer than 10 samples are skipped. Output is upserted to `app.baselines`.
+- **`log_templates`** (PySpark):
+  1. Export from Elasticsearch to Parquet, as `sandbox-logs-reader`, capped per service.
+  2. Group by service.
+  3. Run Drain3 via `applyInPandas`, with the logs server's own miner config (masks for UUID, hex, IP, duration).
+  4. Write a template table (DuckDB view `log_templates`) and each service's miner to `.firebreak/drain3/<service>.pkl`. The logs server seeds every call from it, so online and offline template ids agree.
+- **`build_topology`** (plain Python, host): edges from Jaeger's dependencies API (call counts over a lookback). Jaeger has no per-edge latency or errors, so each edge carries its **callee's** server-side error ratio and p95 from span metrics, which is an approximation. Self-loops and excluded services are dropped; each run replaces the snapshot atomically. `--every-min 5` repeats it during runs.
+- **`index_runbooks`** (host): one Qdrant point per `##` section of `knowledge/runbooks/*.md`, with deterministic ids.
+
+Collector notes: logs go to ES daily data streams `sandbox-logs-YYYY.MM.DD` (the exporter's otel mode requires data streams). A `resource/default_namespace` processor inserts `k8s.namespace.name=otel-demo` where `k8s_attributes` couldn't associate a pod (cart, quote), so namespace-pinned queries see every app.
 
 ## 5. Tool servers
 
@@ -160,6 +163,10 @@ Shared rules (see Conventions in CLAUDE.md):
 - Timeouts on every call.
 - Time parameters are `start` and `end` in UTC.
 - Service names are validated against the live deployment list. An unknown name returns `ToolError(code="unknown_service")` with the closest matches in `hint`.
+- Excluded services (`config/servers.yaml`: flagd, load-generator, opamp-server) are invisible to every tool.
+- Every tool returns `Model | ToolError`, delivered as `structured_content = {"result": ...}`, and goes through `tool_guard` (budget, error conversion, no exceptions). `tests/unit/test_tool_conventions.py` checks this for every tool.
+- Credentials are minted by `make servers` (`scripts/servers.py`) for server processes only: a 12h `firebreak-reader` token and an ES API key minted as `sandbox-logs-reader`.
+- Tool servers (MCP 2.x `MCPServer`, streamable HTTP) listen on 127.0.0.1 ports from `config/servers.yaml`; `scripts/tool_playground.py` calls any tool by hand.
 
 ### logs (read)
 
@@ -182,8 +189,9 @@ Shared rules (see Conventions in CLAUDE.md):
   - Returns `{metric, onset, robust_z, direction}` relative to stored baselines.
 - `query_promql(expr, start, end, step)`
   - Returns at most 10 series × 60 points, with per-series summaries.
-  - Rejects queries over a cardinality cap.
-  - Restricted to sandbox job labels.
+  - Rejects queries over a cardinality cap (50 series; aggregate with `sum by`).
+  - Restricted to the sandbox: Prometheus's own parser (`/api/v1/parse_query`) must show every vector and matrix selector carrying `k8s_namespace_name="otel-demo"` exactly (no regex, `!=`, or unpinned subexpressions). Series about excluded services are dropped.
+- `get_red` and `detect_anomalies` use server spans only; anomaly onset is the first of 2 consecutive points with robust |z| >= 4 against `app.baselines`.
 
 ### topology (read)
 
@@ -195,6 +203,7 @@ Shared rules (see Conventions in CLAUDE.md):
 - `blast_radius(service)`
   - Returns the upstream services that depend on the input.
   - Also used by policy and by the verifier's control selection.
+- Read-only by construction (ADR 0003): only fixed, parameterized `MATCH` queries in READ access mode; agents never send Cypher. Results flag `stale` when the snapshot is over 15 minutes old.
 
 ### k8s_read (read; ServiceAccount `firebreak-reader`)
 
@@ -206,12 +215,14 @@ Shared rules (see Conventions in CLAUDE.md):
   - Returns the env and resource diff, with secret values redacted.
 - `get_recent_events(service=None, since)`
   - Returns deduplicated Warning events in `otel-demo`.
+  - Drops every event that mentions chaos. Chaos Mesh writes events about its `PodNetworkChaos` objects (named after the target pod) into `otel-demo`, and RBAC can't filter events by involved object; a live security test checks this during each Chaos Mesh fault.
 
 ### knowledge
 
 - `search_runbooks(query, k=3)` (read)
 - `search_postmortems(query, k=3, fault_class=None)` (read)
 - `write_postmortem(postmortem)` (scribe only; writes only to the `postmortems` collection)
+- Searches use a Qdrant client holding the read-only API key (writes are refused with 403); only `write_postmortem` uses the full key. Postmortem fields are scrubbed on write.
 
 ### k8s_actions (write; remediator only; ServiceAccount `firebreak-remediator`)
 

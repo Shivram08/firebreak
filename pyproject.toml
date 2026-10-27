@@ -87,6 +87,7 @@ markers = [
 
 [tool.importlinter]
 root_packages = ["firebreak", "faults", "pipelines"]
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Agents and tools never import the fault harness (hard rule 5)"
@@ -98,3 +99,9 @@ forbidden_modules = ["faults"]
 link-mode = "copy"
 # pipelines: pandas/pyarrow for PySpark applyInPandas (also used by host unit tests)
 default-groups = ["dev", "pipelines"]
+
+[[tool.importlinter.contracts]]
+name = "Spark jobs import only what the slim pipeline image has (ADR 0002)"
+type = "forbidden"
+source_modules = ["pipelines.export_metrics", "pipelines.baselines", "pipelines.log_templates", "pipelines.common"]
+forbidden_modules = ["mcp", "tenacity", "neo4j", "qdrant_client", "fastembed", "kubernetes", "testcontainers"]

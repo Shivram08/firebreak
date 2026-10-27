@@ -22,7 +22,7 @@ import pandas as pd
 import typer
 
 from firebreak.common.config import servers_config
-from firebreak.tools.logs.es import BODY_FIELD, INDEX, SERVICE_FIELD
+from firebreak.tools.logs.fields import BODY_FIELD, INDEX, SERVICE_FIELD
 from firebreak.tools.logs.templates import (
     STATE_DIR,
     mine,
@@ -80,9 +80,10 @@ def train(group: pd.DataFrame) -> pd.DataFrame:
     ids = [template_id(text[c]) for c in clusters]
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     (STATE_DIR / f"{service}.pkl").write_bytes(pickle.dumps(miner))
-    frame = pd.DataFrame(
-        {"template_id": ids, "ts": pd.to_datetime(group["ts"].to_numpy(), unit="ms", utc=True)}
-    )
+    # Epoch ms arrive fractional (e.g. ...601.127650); round to whole microseconds,
+    # or Arrow refuses the ns -> us truncation when Spark collects the frame.
+    micros = (group["ts"].to_numpy() * 1000).round().astype("int64")
+    frame = pd.DataFrame({"template_id": ids, "ts": pd.to_datetime(micros, unit="us", utc=True)})
     out = (
         frame.groupby("template_id")
         .agg(count=("ts", "size"), first_seen=("ts", "min"), last_seen=("ts", "max"))

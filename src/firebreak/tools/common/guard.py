@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from firebreak.tools.common.errors import ErrorCode, ToolCallError, ToolError
 
 MAX_RESULT_BYTES = 12 * 1024
+GUARDED_ATTR = "__firebreak_guarded__"
 
 log = structlog.get_logger(__name__)
 
@@ -68,4 +69,9 @@ def tool_guard[**P, R: BaseModel](
             )
         return result
 
+    setattr(wrapper, GUARDED_ATTR, True)
     return wrapper
+
+
+def is_guarded(fn: object) -> bool:
+    return bool(getattr(fn, GUARDED_ATTR, False))

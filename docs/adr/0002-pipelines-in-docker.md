@@ -14,7 +14,9 @@ Alternatives considered:
 
 ## Decision
 
-`make pipelines` runs the PySpark jobs (`export_metrics`, `baselines`, `log_templates`) in a container built from `pipelines/Dockerfile`, on top of the official `apache/spark` Python image, with the repo mounted read-only and an output volume. The container reaches the sandbox through the same host ports as everything else (`host.docker.internal`). `build_topology` is plain Python and runs on the host.
+`make pipelines` runs the PySpark jobs (`export_metrics`, `baselines`, `log_templates`) in a container built from `pipelines/Dockerfile`, with the repo mounted read-only, `.firebreak/` writable for outputs, and `.env` read-only. The container reaches the sandbox through the same host ports as everything else (`host.docker.internal`, verified for kind NodePorts and Compose ports). `build_topology` and the runbook indexer are plain Python and run on the host.
+
+Base image: `python:3.12-slim-bookworm` plus `openjdk-17-jre-headless`, with every Python package pinned to its `uv.lock` version. The official `apache/spark` image was considered first, but its Python is older than 3.11, and the jobs import firebreak code that needs 3.11+ (e.g. `datetime.UTC`). Matching the host's Python also keeps the Drain3 miner pickles compatible between the container (writer) and the logs server (reader).
 
 ## Consequences
 
