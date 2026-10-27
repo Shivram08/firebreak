@@ -8,7 +8,9 @@ pytestmark = pytest.mark.unit
 CATALOG = load_catalog()
 
 
-def test_network_delay_targets_peer_direction_to() -> None:
+def test_network_delay_shapes_peer_replies_to_caller() -> None:
+    # Rule lives on the peer (payment), filtering replies to the caller (checkout):
+    # a filter inside the caller never matches ClusterIP-addressed packets.
     m = chaos_manifest(CATALOG.get("network_degradation-checkout-payment"), "run 1")
     assert m is not None
     assert m["kind"] == "NetworkChaos"
@@ -17,10 +19,10 @@ def test_network_delay_targets_peer_direction_to() -> None:
     spec = m["spec"]
     assert spec["selector"] == {
         "namespaces": ["otel-demo"],
-        "labelSelectors": {"opentelemetry.io/name": "checkout"},
+        "labelSelectors": {"opentelemetry.io/name": "payment"},
     }
     assert spec["direction"] == "to"
-    assert spec["target"]["selector"]["labelSelectors"] == {"opentelemetry.io/name": "payment"}
+    assert spec["target"]["selector"]["labelSelectors"] == {"opentelemetry.io/name": "checkout"}
     assert spec["delay"]["latency"] == "1500ms"
 
 
@@ -31,9 +33,9 @@ def test_pod_kill_hits_one_pod() -> None:
 
 
 def test_cpu_stress() -> None:
-    m = chaos_manifest(CATALOG.get("resource_saturation-recommendation"), "r")
+    m = chaos_manifest(CATALOG.get("resource_saturation-product-catalog"), "r")
     assert m is not None
-    assert m["spec"]["stressors"] == {"cpu": {"workers": 2, "load": 100}}
+    assert m["spec"]["stressors"] == {"cpu": {"workers": 4, "load": 100}}
 
 
 def test_chaos_names_are_valid_k8s_names() -> None:

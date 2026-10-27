@@ -272,6 +272,8 @@ def install_otel_demo() -> None:
             "--version", OTEL_DEMO_VERSION, "-n", "otel-demo",
             "-f", str(HELM_DIR / "otel-demo" / "values.yaml"),
             "--wait", "--timeout", "20m",
+            # The flag injector patches flagd-config; reclaim those fields on upgrade.
+            "--force-conflicts",
         ),
         timeout=1300,
     )  # fmt: skip

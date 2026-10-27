@@ -62,3 +62,25 @@ Other notes:
 
 For P1:
 - **Prometheus also holds Chaos Mesh metrics** (`k8s_deployment_name="chaos-controller-manager"`, from kubeletstats). Hard rule 5: the metrics server's `query_promql` and every built-in query must pin `k8s_namespace_name="otel-demo"` (or the server-span selector), not just a job allowlist, and needs a security test.
+
+## 2026-10-27: P0 alert tuning and detection (first pass)
+
+Warmups (clean, no faults; poller every 15 s, fires after 2 consecutive breaches):
+- 5 Locust users: 0 false alerts in 20 min, but traffic was too thin to mean anything. Checkout's median was 0.033 rps and it sat below `min_rps` most of the window, so a checkout fault would mostly have been skipped, not detected. Load raised to **20 users** (node ~6.0 GB, ~45% CPU).
+- 20 users, default thresholds (5% errors, 1000 ms p95): **2 false alerts in 20 min (6/h)**, checkout 8.3% and shipping 6.5% error ratio, both self-resolving demo background errors.
+- `scripts.measure_alerts tune` writes `config/alert_thresholds.yaml` (generated; the source window is in its header): latency max(3x, +100 ms) of the service's worst warmup p95; errors max(5%, 2x worst warmup ratio), cap 50%. Thresholds come from the clean window only, never from labels. The flat 1000 ms was far too loose: normal p95 is 2–180 ms for most services.
+
+First detection run: 4/6 reported, but **invalid**. Failures found:
+1. **Measurement bug.** The quiet-baseline wait used a fresh tracker, which is trivially "quiet", while the 2m rate windows still held the previous fault's errors. Three faults were "detected in 0 s" by the same carried-over checkout alert. Fix: quiet means no service breaching any threshold for one full window (8 evaluations), and detection starts on a new tracker.
+2. **NetworkChaos had no effect.** Chaos Mesh reported `AllInjected`, yet checkout→payment p95 stayed ~7 ms. Cause: checkout dials the payment ClusterIP, and kube-proxy DNATs to a pod IP only after the packet leaves checkout's netns, so a tc filter on payment pod IPs inside checkout never matches. Fix: install the rule on the peer (payment), shaping its replies to the caller's real pod IP. Measured: checkout→payment Charge p95 rose to 1970 ms. Same semantics ("calls between checkout and payment are slow").
+3. **StressChaos had no effect.** It ran (recommendation used 2.02 cores), but the pod had no CPU limit, so the stress took spare node cores and latency didn't move. Fix: recommendation gets `limits.cpu: 250m` (~15x its normal 0.015 cores). This also makes `scale_deployment` a meaningful remedy.
+4. **Helm 4 server-side apply conflict.** The flag injector's `kubectl patch` of `flagd-config` left `kubectl-patch` owning `.data.demo.flagd.json`, so the next `helm upgrade` failed. `make up` now passes `--force-conflicts`. Caveat: an upgrade while a flag fault is active silently reverts it. Never upgrade mid-run.
+
+Also noted: repeated live tests left checkout at revision 9 and currency at revision 7. Agents read rollout history, so eval runs must start from a freshly built cluster (`make down && make up`), or that history becomes an accidental red herring.
+
+## 2026-10-27: resource_saturation retargeted; latency tuning rule changed
+
+- **`resource_saturation-recommendation` → `resource_saturation-product-catalog`.** Recommendation gets 0.02–0.07 rps, so its 2m p95 rests on a handful of requests. Its clean-warmup p95 already swung to 310 ms from noise, and a 45x stress slowdown (6 → 270 ms) still sat under any safe threshold. Saturating a near-idle service is also not a meaningful incident. product-catalog (~0.9 rps, called by frontend, checkout, and recommendation) shows saturation the way production does, as latency in its callers. recommendation was only an example id in design §3.3.
+- product-catalog gets `limits.cpu: 200m` (~6x its normal ~0.03 cores); recommendation is back to the chart's spec. Stress is now 4 workers at 100%. Measured: product-catalog p95 22 → 352 ms, frontend 40 → 490 ms, checkout 88 → 385 ms; no OOM kill despite the 32 Mi memory limit.
+- **Latency tuning rule** changed from max(3x, +100 ms) to max(1.5x, +50 ms) of the worst warmup p95. At low traffic the worst 2m p95 is a single slow request, and 3x of it hid the 16x saturation slowdown.
+- **Caveat, stated plainly:** the rule was chosen while looking at fault effects, so the P0 fault catalog is effectively a development set for the alert rules. The thresholds still come only from clean windows (no labels). The false-alert rate is measured on a separate held-out warmup, never on the tuning window. Phase 2 evals should treat detection numbers on these exact faults as in-sample.

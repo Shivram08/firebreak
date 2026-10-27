@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -63,3 +64,28 @@ def test_rules_and_services_are_tracked_independently() -> None:
     assert a
     assert b
     assert c
+
+
+def test_tuned_thresholds_merge_over_defaults(tmp_path: Path) -> None:
+    tuned = tmp_path / "alert_thresholds.yaml"
+    tuned.write_text(
+        "p95_latency_ms: {checkout: 300.0}\nerror_ratio: {frontend: 0.08}\n", encoding="utf-8"
+    )
+    cfg = load_alerts_config(thresholds=tuned)
+    assert threshold(cfg, RuleName.p95_latency_ms, "checkout") == 300.0
+    assert threshold(cfg, RuleName.error_ratio, "frontend") == 0.08
+    assert threshold(cfg, RuleName.p95_latency_ms, "cart") == cfg.p95_latency_ms.default_threshold
+
+
+def test_missing_thresholds_file_is_fine(tmp_path: Path) -> None:
+    cfg = load_alerts_config(thresholds=tmp_path / "absent.yaml")
+    assert cfg.p95_latency_ms.per_service == {}
+
+
+def test_breaching_includes_pending_and_clears_on_recovery() -> None:
+    tracker = AlertTracker(consecutive=2)
+    tracker.observe("cart", RuleName.error_ratio, 0.2, 0.05, T0)
+    assert tracker.breaching() == [("cart", RuleName.error_ratio)]
+    assert tracker.firing() == []
+    tracker.observe("cart", RuleName.error_ratio, 0.01, 0.05, T0 + STEP)
+    assert tracker.breaching() == []

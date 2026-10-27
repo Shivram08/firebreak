@@ -10,12 +10,21 @@ components:
   # Docs site: not in any request path.
   telemetry-docs: { enabled: false }
 
+  product-catalog:
+    # resource_saturation target. Without a CPU limit, StressChaos just takes
+    # spare node cores and the service never slows (measured on recommendation:
+    # 2 cores of stress, no latency change). ~6x its normal ~0.03 cores; the
+    # chart's memory limit is kept by the map merge.
+    resources:
+      limits:
+        cpu: 200m
+
   load-generator:
     # Fixed, HTTP-only load. Browser (Playwright) users are memory-heavy and
     # nondeterministic. The suite's user count is recorded in run metadata.
     envOverrides:
       - name: LOCUST_USERS
-        value: "5"
+        value: "20"
       - name: LOCUST_BROWSER_TRAFFIC_ENABLED
         value: "false"
 

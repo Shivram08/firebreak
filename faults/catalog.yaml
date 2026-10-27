@@ -20,14 +20,14 @@ faults:
     slices: [headline]
     description: Calls from checkout to payment gain ~1.5 s latency. No catalog action fixes the network.
 
-  - id: resource_saturation-recommendation
+  - id: resource_saturation-product-catalog
     fault_class: resource_saturation
-    target: recommendation
-    params: { mechanism: cpu_stress, workers: 2, load_percent: 100 }
+    target: product-catalog
+    params: { mechanism: cpu_stress, workers: 4, load_percent: 100 }
     expected_actions: [scale_deployment]
     remediable: true
     slices: [headline]
-    description: CPU stress on recommendation pods drives up its latency; more replicas spread the load.
+    description: CPU stress inside product-catalog's CPU limit throttles it; its callers slow down. More replicas add CPU.
 
   - id: deploy_regression-currency
     fault_class: deploy_regression

@@ -95,25 +95,22 @@ def chaos_manifest(fault: Fault, run_id: str) -> dict[str, Any] | None:
     """The Chaos Mesh object for a fault, or None if it isn't a Chaos Mesh fault."""
     p = fault.params
     spec: dict[str, Any]
+    selected = fault.target
     match p:
         case PodKill():
             kind, spec = "PodChaos", {"action": "pod-kill", "mode": "one"}
         case NetworkDelay(peer=peer, latency_ms=latency, jitter_ms=jitter):
-            kind = "NetworkChaos"
+            kind, selected = "NetworkChaos", peer
             spec = {
                 "action": "delay",
-                "mode": "all",
-                "direction": "to",
-                "target": {"mode": "all", "selector": _selector(peer)},
+                **_reply_path(fault.target),
                 "delay": {"latency": f"{latency}ms", "jitter": f"{jitter}ms", "correlation": "0"},
             }
         case NetworkLoss(peer=peer, loss_percent=loss):
-            kind = "NetworkChaos"
+            kind, selected = "NetworkChaos", peer
             spec = {
                 "action": "loss",
-                "mode": "all",
-                "direction": "to",
-                "target": {"mode": "all", "selector": _selector(peer)},
+                **_reply_path(fault.target),
                 "loss": {"loss": str(loss), "correlation": "0"},
             }
         case CpuStress(workers=workers, load_percent=load):
@@ -129,7 +126,22 @@ def chaos_manifest(fault: Fault, run_id: str) -> dict[str, Any] | None:
             "namespace": CHAOS_NS,
             "labels": {RUN_LABEL: _label_value(run_id)},
         },
-        "spec": {"selector": _selector(fault.target), **spec},
+        "spec": {"selector": _selector(selected), **spec},
+    }
+
+
+def _reply_path(caller: str) -> dict[str, Any]:
+    """Shape traffic on the peer's replies to `caller`, not on the caller's requests.
+
+    The caller dials a Service ClusterIP; kube-proxy only rewrites it to a pod IP
+    after the packet leaves the caller's netns, so a tc filter on the peer's pod
+    IPs inside the caller never matches (measured: no added latency). Replies
+    leaving the peer carry the caller's real pod IP, so filtering there works.
+    """
+    return {
+        "mode": "all",
+        "direction": "to",
+        "target": {"mode": "all", "selector": _selector(caller)},
     }
 
 

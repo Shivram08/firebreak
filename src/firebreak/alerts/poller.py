@@ -90,6 +90,9 @@ class Poller:
     def firing(self) -> list[tuple[str, RuleName]]:
         return self._tracker.firing()
 
+    def breaching(self) -> list[tuple[str, RuleName]]:
+        return self._tracker.breaching()
+
     async def run(self) -> None:
         while True:
             try:
