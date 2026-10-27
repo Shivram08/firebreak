@@ -38,8 +38,9 @@ CHAOS_NS = "chaos-mesh"
 RUN_LABEL = "firebreak.harness/run-id"
 POD_SELECTOR_KEY = "opentelemetry.io/name"
 CHANGE_CAUSE = "kubernetes.io/change-cause"
-FLAGD_CONFIGMAP = "flagd-config"
-FLAGD_KEY = "demo.flagd.json"
+FLAGD_DEPLOYMENT = "deploy/flagd"
+FLAGD_UI_CONTAINER = "flagd-ui"
+FLAGD_FILE = "/app/data/demo.flagd.json"  # shared emptyDir; flagd reads it as ./etc/flagd/...
 CHAOS_KINDS = ("podchaos", "networkchaos", "stresschaos")
 STATE_FILE = Path(__file__).resolve().parents[1] / ".firebreak" / "active-faults.json"
 
@@ -219,24 +220,21 @@ class Injector:
         raise InjectionError(f"no injector for mechanism {fault.mechanism}")
 
     def _set_flag(self, flag: str, variant: str) -> str:
-        cm = json.loads(kubectl("-n", TARGET_NS, "get", "configmap", FLAGD_CONFIGMAP, "-o", "json"))
-        flags = json.loads(cm["data"][FLAGD_KEY])
+        """Rewrite flagd's live flag file, the way the demo's flag UI does.
+
+        flagd watches a copy in an emptyDir that an init container fills from the
+        ConfigMap at pod start, so patching the ConfigMap never reaches it.
+        """
+        exec_ = ("-n", TARGET_NS, "exec", FLAGD_DEPLOYMENT, "-c", FLAGD_UI_CONTAINER)
+        flags = json.loads(kubectl(*exec_, "--", "cat", FLAGD_FILE))
         if variant not in flags["flags"][flag]["variants"]:
             raise InjectionError(f"flag {flag} has no variant {variant!r}")
         previous: str = flags["flags"][flag]["defaultVariant"]
         flags["flags"][flag]["defaultVariant"] = variant
-        patch = {"data": {FLAGD_KEY: json.dumps(flags, indent=2)}}
         kubectl(
-            "-n",
-            TARGET_NS,
-            "patch",
-            "configmap",
-            FLAGD_CONFIGMAP,
-            "--type",
-            "merge",
-            "-p",
-            json.dumps(patch),
-        )
+            *exec_[:3], "-i", *exec_[3:], "--", "sh", "-c", f"cat > {FLAGD_FILE}",
+            stdin=json.dumps(flags, indent=2),
+        )  # fmt: skip
         return previous
 
     def clear(self, run_id: str | None = None) -> list[str]:

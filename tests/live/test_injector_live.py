@@ -8,6 +8,7 @@ import re
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from typing import Any
 
 import psycopg
 import pytest
@@ -15,7 +16,7 @@ from pydantic import SecretStr
 
 from faults.catalog import load_catalog
 from faults.ground_truth import GroundTruthRecorder, GroundTruthSettings
-from faults.injector import CHAOS_NS, RUN_LABEL, Injector, kubectl
+from faults.injector import CHAOS_NS, FLAGD_FILE, RUN_LABEL, Injector, kubectl
 
 pytestmark = pytest.mark.live
 
@@ -148,17 +149,28 @@ def test_chaos_object_lives_in_chaos_namespace_and_clears(injector: Injector, ru
 
 
 def test_flag_switch_and_restore(injector: Injector, run_id: str) -> None:
-    def variant() -> str:
+    # Read the file flagd actually watches, not the ConfigMap it was seeded from:
+    # checking the ConfigMap once let this pass while the fault did nothing.
+    def live_flags() -> dict[str, Any]:
+        raw = kubectl(
+            "-n", "otel-demo", "exec", "deploy/flagd", "-c", "flagd-ui", "--", "cat", FLAGD_FILE
+        )
+        flags: dict[str, Any] = json.loads(raw)["flags"]
+        return flags
+
+    def configmap_variant() -> str:
         cm = json.loads(
             kubectl("-n", "otel-demo", "get", "configmap", "flagd-config", "-o", "json")
         )
-        flag: str = json.loads(cm["data"]["demo.flagd.json"])["flags"]["paymentFailure"][
+        variant: str = json.loads(cm["data"]["demo.flagd.json"])["flags"]["paymentFailure"][
             "defaultVariant"
         ]
-        return flag
+        return variant
 
-    before = variant()
+    before = live_flags()
+    cm_before = configmap_variant()
     injector.inject(CATALOG.get("flag-payment"), run_id)
-    assert variant() == "50%"
+    assert live_flags()["paymentFailure"]["defaultVariant"] == "50%"
+    assert configmap_variant() == cm_before  # no visible config change
     injector.clear(run_id)
-    assert variant() == before
+    assert live_flags() == before

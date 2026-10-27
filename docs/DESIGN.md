@@ -69,9 +69,11 @@ Check the chart's current values for component toggles; they change between demo
 
 ### 3.2 Alerting
 
-Alert rules live in `config/alerts.yaml`: per-service error-ratio and p95-latency SLO burn over 2-minute windows, evaluated on RED metrics.
+Alert rules live in `config/alerts.yaml`: per-service error-ratio and p95-latency SLO burn over 2-minute windows, evaluated on RED metrics from server spans (so the load generator's client spans never alert). A rule fires after 2 consecutive breaching evaluations and resolves after 2 clear ones. Services below `min_rps` are skipped, because their ratios are noise.
 
-Intake uses an Alertmanager webhook if the chart provides one. Otherwise `alerts/poller.py` evaluates the same rules every 15 seconds. Either path posts to `POST /alerts`, which opens a new incident or dedupes into an open one.
+Per-service thresholds are generated into `config/alert_thresholds.yaml` by `python -m scripts.measure_alerts tune` from a clean warmup window. Latency uses max(1.5×, +50 ms) of the service's worst warmup p95; errors use max(5%, 2× its worst warmup ratio). Labels are never consulted. The false-alert rate is measured on a separate held-out warmup, never on the tuning window.
+
+The chart ships Alertmanager disabled, so intake is `alerts/poller.py`, which evaluates the rules every 15 seconds and posts to `POST /alerts`. That endpoint opens a new incident or dedupes into an open one.
 
 A fault with no alert within 3 minutes is scored as `undetected`. That is a property of the sandbox and alert rules, reported separately from agent quality.
 
@@ -93,12 +95,14 @@ Each entry holds:
 | Class | Mechanism | Example id | Expected action |
 |---|---|---|---|
 | transient_crash | PodChaos pod-kill | `transient_crash-cart` | `no_action` (it self-heals) |
-| network_degradation | NetworkChaos delay or loss between two services | `network_degradation-checkout-payment` | `escalate` (no catalog action fixes it) |
-| resource_saturation | StressChaos CPU on the target's pods | `resource_saturation-recommendation` | `scale_deployment` |
-| deploy_regression | harness rolls out a broken image tag | `deploy_regression-currency` | `rollback_deployment` |
+| network_degradation | NetworkChaos delay or loss between two services, shaped on the peer's replies to the caller (a filter in the caller never matches ClusterIP traffic) | `network_degradation-checkout-payment` | `escalate` (no catalog action fixes it) |
+| resource_saturation | StressChaos CPU on the target's pods; the target has a CPU limit so the stress throttles it | `resource_saturation-product-catalog` | `scale_deployment` |
+| deploy_regression | harness rolls out a new image that crashes ~40 s after start (built locally, `kind load`ed) | `deploy_regression-currency` | `rollback_deployment` |
 | config_error | harness rolls out a wrong upstream address in an env var | `config_error-checkout` | `rollback_deployment` |
 | dependency_failure | harness scales a stateless leaf service to 0 | `dependency_failure-quote` | `scale_deployment` to baseline |
-| flag_* (warm-up slice) | flagd feature flags | `flag-payment` | `escalate` |
+| flag (warm-up slice) | flagd feature flags, written to flagd's live flag file (the ConfigMap only seeds it at pod start) | `flag-payment` | `escalate` |
+
+Pick saturation targets with real traffic: on a near-idle service, a 2-minute p95 rests on a handful of requests and a real slowdown is indistinguishable from noise.
 
 Rules for realism:
 

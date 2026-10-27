@@ -84,3 +84,25 @@ Also noted: repeated live tests left checkout at revision 9 and currency at revi
 - product-catalog gets `limits.cpu: 200m` (~6x its normal ~0.03 cores); recommendation is back to the chart's spec. Stress is now 4 workers at 100%. Measured: product-catalog p95 22 → 352 ms, frontend 40 → 490 ms, checkout 88 → 385 ms; no OOM kill despite the 32 Mi memory limit.
 - **Latency tuning rule** changed from max(3x, +100 ms) to max(1.5x, +50 ms) of the worst warmup p95. At low traffic the worst 2m p95 is a single slow request, and 3x of it hid the 16x saturation slowdown.
 - **Caveat, stated plainly:** the rule was chosen while looking at fault effects, so the P0 fault catalog is effectively a development set for the alert rules. The thresholds still come only from clean windows (no labels). The false-alert rate is measured on a separate held-out warmup, never on the tuning window. Phase 2 evals should treat detection numbers on these exact faults as in-sample.
+
+## 2026-10-27: P0 exit measurements
+
+Setup: 20 Locust users, thresholds from the clean warmup 05:01–05:21Z (`config/alert_thresholds.yaml`), corrected quiet-baseline logic, fresh tracker per fault, 3-minute deadline.
+
+Detection (full run `p0-detect-20261027T055423Z`), 5/6:
+
+| Fault | Detected in | First alert |
+|---|---|---|
+| network_degradation-checkout-payment | 136 s | checkout p95 3875 ms (limit 270) |
+| resource_saturation-product-catalog | 75 s | checkout p95 367 ms (limit 270) |
+| deploy_regression-currency | 136 s | checkout error ratio 16.7% |
+| config_error-checkout | 135 s | checkout error ratio 100% |
+| dependency_failure-quote | 75 s | shipping error ratio 62% (upstream caller, as intended) |
+| flag-payment | undetected | — |
+
+- flag-payment's miss was an injector bug, not an alerting one. flagd watches a copy of its flags in an emptyDir, filled from the ConfigMap by an init container at pod start, so ConfigMap patches never reached it. The live test had passed only because it also read the ConfigMap. Fix: the injector rewrites the live file through the `flagd-ui` container (as the demo's flag UI does), leaving the ConfigMap untouched. The test now checks the live file and asserts the ConfigMap is unchanged. Re-run alone with unchanged thresholds (`p0-detect-20261027T062633Z`): **detected in 76 s** (checkout errors; payment at 76%).
+- **Result: 6/6 non-transient faults detected within 3 minutes** (5/6 in the full run, plus the flag fault re-measured separately after the mechanism fix). Headline slice (excluding the warm-up flag fault): 5/5.
+- **False alerts:** tuning window 0 in 20 min; **held-out window (05:54–06:14Z) 0 in 20 min, 80 evaluations.** At default thresholds and the same load there were 2 in 20 min, from demo background errors.
+- In-sample caveat (see the previous entry): these faults informed the alert-rule design, so the detection numbers are in-sample.
+
+Exit criteria not yet verified: a cold `make down && make up` with all fixes in place.
