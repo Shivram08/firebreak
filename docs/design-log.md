@@ -105,4 +105,16 @@ Detection (full run `p0-detect-20261027T055423Z`), 5/6:
 - **False alerts:** tuning window 0 in 20 min; **held-out window (05:54–06:14Z) 0 in 20 min, 80 evaluations.** At default thresholds and the same load there were 2 in 20 min, from demo background errors.
 - In-sample caveat (see the previous entry): these faults informed the alert-rule design, so the detection numbers are in-sample.
 
-Exit criteria not yet verified: a cold `make down && make up` with all fixes in place.
+
+## 2026-10-27: Phase 0 complete
+
+- **Cold rebuild verified:** `make down && make up` from a deleted cluster, with every fix in place, completed in 14 min with no manual steps. Afterwards: all pods running; 15/15 application services logging (1357 docs within minutes); span metrics present; node at 5.7 GB. All 37 live tests pass on the fresh cluster (32 RBAC, 5 injector), leaving no active faults or chaos objects.
+- Exit criteria (design §11, P0), all met:
+  - `make up`/`make down` reproducible: yes.
+  - Logs in ES, RED metrics in Prometheus: yes.
+  - Kube guard; reader can't patch; remediator can't touch `chaos-mesh`: yes.
+  - 7 fault classes, ground truth recorded, rollouts look normal: yes.
+  - Detection 6/6 within 3 min; false alerts 0/20 min held-out: yes.
+- Machine note: Docker Desktop auto-restarts the user's ELK lab stack (restart policy) after a reboot; it takes ~3.2 GB and has to be stopped before sandbox work.
+- Carried into P1: pin `k8s_namespace_name="otel-demo"` in every metrics-server query (Chaos Mesh metrics are in Prometheus); the logs server mints its API key from `sandbox-logs-reader`; the `emitRawPii` flag is a ready-made test for `scrub/`.
+- Carried into P2: start eval runs from a freshly built cluster, since live tests leave rollout history behind.

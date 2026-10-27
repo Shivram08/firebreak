@@ -8,7 +8,7 @@ Multi-agent incident responder for a Kubernetes microservices app. LLM agents in
 
 ## Current phase
 
-**Phase 0: sandbox and fault injection.** Update this line when a phase's exit criteria pass (see "Phases" in `docs/DESIGN.md`). Don't build ahead of the current phase without asking.
+**Phase 1: read tools and pipelines.** (Phase 0 exit criteria passed 2026-10-27; see `docs/design-log.md`.) Update this line when a phase's exit criteria pass (see "Phases" in `docs/DESIGN.md`). Don't build ahead of the current phase without asking.
 
 ## Hard rules
 
