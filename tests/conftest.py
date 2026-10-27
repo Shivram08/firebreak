@@ -1,9 +1,23 @@
+import inspect
 from collections.abc import Iterator
 from pathlib import Path
 
 import psycopg
 import pytest
 from testcontainers.community.postgres import PostgresContainer
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Run `async def` tests on anyio's plugin (already installed via mcp/httpx)."""
+    for item in items:
+        if isinstance(item, pytest.Function) and inspect.iscoroutinefunction(item.obj):
+            item.add_marker(pytest.mark.anyio)
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
 
 PG_DIR = Path(__file__).resolve().parents[1] / "infra" / "docker" / "postgres"
 PG_PASSWORDS = {

@@ -1,0 +1,23 @@
+# MCP tool servers (streamable HTTP on 127.0.0.1) and the sandbox backends they read.
+# Backend URLs are the kind host ports from infra/kind/cluster.yaml.
+
+servers:
+  logs: { port: 18101 }
+  metrics: { port: 18102 }
+  topology: { port: 18103 }
+  k8s_read: { port: 18104 }
+  knowledge: { port: 18105 }
+
+backends:
+  prometheus_url: http://127.0.0.1:19090
+  elasticsearch_url: https://127.0.0.1:19200
+  neo4j_uri: bolt://127.0.0.1:17687
+  qdrant_url: http://127.0.0.1:16333
+
+# Sandbox namespace every tool is pinned to.
+namespace: otel-demo
+
+# Deployments in otel-demo that tools never expose, validate, or return.
+# flagd: hard rule 5 (it holds the flag faults). load-generator: part of the
+# harness (design §3.1). opamp-server: collector control plane, not the app.
+excluded_services: [flagd, load-generator, opamp-server]
