@@ -16,6 +16,7 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
 from firebreak.common.config import servers_config
+from firebreak.common.logging import configure_logging
 from firebreak.scrub import scrub
 from firebreak.tools.common.errors import ErrorCode, ToolError, fail
 from firebreak.tools.common.guard import tool_guard
@@ -324,6 +325,7 @@ def build_server(reader: KubeReader, registry: ServiceRegistry) -> MCPServer:
 
 
 def main() -> None:
+    configure_logging()
     cfg = servers_config()
     reader = KubeReader(cfg.namespace)
     registry = ServiceRegistry(reader.deployment_names, cfg.excluded_services)

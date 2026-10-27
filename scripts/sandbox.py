@@ -374,12 +374,29 @@ def es_index_template() -> None:
     )
 
 
+APP_MIGRATIONS = ["003_app_baselines.sql"]  # idempotent; 001/002 run only on a fresh volume
+
+
+def app_migrations() -> None:
+    """Re-apply idempotent app-schema SQL, so existing volumes pick up new tables."""
+    for name in APP_MIGRATIONS:
+        run(
+            [
+                "docker", "compose", "-f", str(ROOT / "infra/docker/compose.yaml"),
+                "--env-file", str(ENV_FILE), "exec", "-T", "postgres",
+                "psql", "-v", "ON_ERROR_STOP=1", "-U", "firebreak_admin", "-d", "firebreak",
+                "-f", f"/firebreak-sql/{name}",
+            ]
+        )  # fmt: skip
+
+
 @app.command()
 def up() -> None:
     """Create or update the whole sandbox. Idempotent."""
     env()
     cfg = read_env()
     run([*COMPOSE, "up", "-d", "--wait"], timeout=300)
+    app_migrations()
     create_cluster()
     harness_images()
     namespaces()

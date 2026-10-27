@@ -7,4 +7,5 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
   -v gt_reader_pw="$GT_READER_PASSWORD" \
   -v app_pw="$APP_DB_PASSWORD" \
   -f /firebreak-sql/001_roles.sql \
-  -f /firebreak-sql/002_ground_truth.sql
+  -f /firebreak-sql/002_ground_truth.sql \
+  -f /firebreak-sql/003_app_baselines.sql

@@ -168,3 +168,25 @@ async def test_retry_does_not_retry_client_errors() -> None:
     with pytest.raises(httpx.HTTPStatusError):
         await with_retry(bad_request)
     assert calls == 1
+
+
+async def test_guard_survives_a_broken_logger(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A logger that raises (e.g. UnicodeEncodeError on a cp1252 console) must not escape."""
+    from firebreak.tools.common import guard
+
+    class ExplodingLog:
+        def __getattr__(self, name: str) -> object:
+            def boom(*_: object, **__: object) -> None:
+                raise UnicodeEncodeError("charmap", "x", 0, 1, "nope")
+
+            return boom
+
+    monkeypatch.setattr(guard, "log", ExplodingLog())
+
+    @tool_guard
+    async def crash() -> Out:
+        raise RuntimeError("x")
+
+    result = await crash()
+    assert isinstance(result, ToolError)
+    assert result.code is ErrorCode.internal_error
