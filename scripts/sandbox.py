@@ -344,6 +344,24 @@ def wait_for_host_port(url: str, timeout_s: float = 120) -> None:
             time.sleep(3)
 
 
+SANDBOX_LOGS_TEMPLATE: dict[str, Any] = {
+    "index_patterns": ["sandbox-logs-*"],
+    "data_stream": {},
+    "priority": 200,
+    "composed_of": [
+        "logs@mappings",
+        "logs@settings",
+        "otel@mappings",
+        "otel@settings",
+        "logs-otel@mappings",
+        "semconv-resource-to-ecs@mappings",
+        "ecs@mappings",
+    ],
+    # Single node: replicas would leave every log index yellow.
+    "template": {"settings": {"number_of_replicas": 0}},
+}
+
+
 def es_index_template() -> None:
     """Daily `sandbox-logs-YYYY.MM.DD` data streams with ES's built-in OTel mappings.
 
@@ -352,26 +370,19 @@ def es_index_template() -> None:
     `logs-otel@template`, minus its `@custom` hooks.
     """
     wait_for_host_port("https://127.0.0.1:19200/")
-    es_admin(
-        "PUT",
-        "/_index_template/sandbox-logs",
-        {
-            "index_patterns": ["sandbox-logs-*"],
-            "data_stream": {},
-            "priority": 200,
-            "composed_of": [
-                "logs@mappings",
-                "logs@settings",
-                "otel@mappings",
-                "otel@settings",
-                "logs-otel@mappings",
-                "semconv-resource-to-ecs@mappings",
-                "ecs@mappings",
-            ],
-            # Single node: replicas would leave every log index yellow.
-            "template": {"settings": {"number_of_replicas": 0}},
-        },
-    )
+    # ES reports ready before it installs its built-in component templates; a
+    # template composed of missing components is rejected with 400.
+    deadline = time.monotonic() + 180
+    while True:
+        try:
+            names = SANDBOX_LOGS_TEMPLATE["composed_of"]
+            es_admin("GET", f"/_component_template/{','.join(names)}")
+            break
+        except urllib.error.HTTPError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(3)
+    es_admin("PUT", "/_index_template/sandbox-logs", SANDBOX_LOGS_TEMPLATE)
 
 
 APP_MIGRATIONS = ["003_app_baselines.sql"]  # idempotent; 001/002 run only on a fresh volume

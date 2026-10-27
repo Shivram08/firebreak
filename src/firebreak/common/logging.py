@@ -15,7 +15,7 @@ import structlog
 
 def configure_logging(level: int = logging.INFO) -> None:
     logging.basicConfig(stream=sys.stderr, level=level, format="%(message)s")
-    for noisy in ("httpx", "httpcore", "mcp.server.streamable_http_manager"):
+    for noisy in ("httpx", "httpcore", "mcp.server.streamable_http_manager", "drain3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     structlog.configure(
         processors=[

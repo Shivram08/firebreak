@@ -129,3 +129,28 @@ Detection (full run `p0-detect-20261027T055423Z`), 5/6:
 - **Answer leak found and closed:** Chaos Mesh creates `PodNetworkChaos` objects inside `otel-demo`, named after the target pod, and their events are listable by the reader. RBAC can't filter events by involved object. `get_recent_events` keeps Warning events only and drops anything whose object, source, or text mentions chaos. The live test `tests/security/test_k8s_read_no_fault_leak_live.py` injects each Chaos Mesh fault and asserts no k8s_read output mentions chaos.
 - Tests: unit (fake reader built from real kubernetes models: crashloop/OOM, history, diff, secret hiding, event filtering, worst-case budget), integration against **k3s v1.35.8** with the real `infra/rbac/firebreak-reader.yaml` (403 on patch and on secrets), and the live leak test.
 - Gotchas: testcontainers' k3s default `enable_cgroup_mount=True` breaks every pod sandbox on Docker Desktop's cgroup v2 (FailedCreatePodSandBox); it must be off. anyio's pytest plugin needs its mark applied at collection (`pytest_pycollect_makeitem`), not in `collection_modifyitems`, or parametrized async tests break.
+
+## 2026-10-27: P1 metrics and logs servers; three stack decisions
+
+Decisions (user-approved):
+- **PySpark in a Linux container** (ADR 0002). On native Windows, Spark 4.2 + Java 17 computes but every Parquet write fails without Hadoop's `winutils.exe` (measured). Third-party winutils binaries were rejected as a supply-chain risk.
+- **Neo4j Community; topology is read-only in code** (ADR 0003): fixed parameterized `MATCH` queries only, READ access mode, tests. Community has no roles, so hard rule 2's "Neo4j reader role" wording in CLAUDE.md is updated to match.
+- **Embeddings: `fastembed`** (BAAI/bge-small-en-v1.5, local, CPU).
+
+metrics server:
+- `get_red`, `detect_anomalies` (robust z against `app.baselines` with per-metric scale floors; onset = first of 2 consecutive |z| >= 4 points), `query_promql`.
+- **PromQL is pinned via Prometheus's own parser**: `/api/v1/parse_query` returns the AST, and every vector/matrix selector must carry `k8s_namespace_name="otel-demo"` exactly. Regex, `!=`, other namespaces, and unpinned subexpressions (e.g. `group_left count(up)`) are all rejected, which is tested against a real Prometheus container. Series about excluded services are dropped; more than 50 series gives `too_many_series` with an aggregation hint; output is capped at 10 series × 60 points.
+- `app.baselines` table (`003_app_baselines.sql`), applied to fresh volumes by init and to existing ones by `make up` (`app_migrations`).
+
+logs server:
+- `search_logs`, `log_template_diff` (new/vanished/increased/decreased, Jensen–Shannon divergence), `get_log_context`.
+- Template ids are a hash of the final Drain3 template text, so they're stable across calls (verified live). UUID/hex/IP/duration masks.
+- **Severity is inconsistent across SDKs**: `INFO`/`info`/`Information`, `error`/`Error`, `WARN`/`Warning`, and 14,895 docs have no severity at all. The level filter is `severity_number` range OR case-insensitive `severity_text` variants.
+- Credentials: an API key minted *as* `sandbox-logs-reader` (read on `sandbox-logs-*` only) by `scripts/servers.py`, which also mints the 12h `firebreak-reader` k8s token. Servers verify ES TLS against ECK's CA (hostname check off: the cert doesn't name 127.0.0.1).
+- Live fault check: during `config_error-checkout`, `log_template_diff` on checkout jumped to JSD 0.71, with new templates for the restart and checkout's own config dump showing the payment address. That's real evidence for the topology/config path.
+
+Bugs found by live probes:
+- **The guard leaked an exception.** structlog's pretty traceback hit a cp1252 console, and the `UnicodeEncodeError` was raised inside the guard's own except-handler, so MCP returned `null`. Fixed: the guard's logging can't raise (`contextlib.suppress`), and all servers use structlog JSON (ASCII-safe) via `common/logging.py`. Regression test with a logger that raises.
+- psycopg async can't run on Windows' default ProactorEventLoop; baselines use the sync driver in a thread.
+- MCP evaluates tool annotations against module globals, so annotations can't reference closure variables (they must be module-level).
+- **ES reports green before its built-in component templates exist**, so a template composed of them is rejected with 400. `make up` had this latent race and won it twice by luck. Both `make up` and the test now wait for the components.

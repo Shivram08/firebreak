@@ -10,6 +10,7 @@ dependencies = [
     "drain3>=0.9.11",
     "duckdb>=2.0.0",
     "elasticsearch>=9.5.1",
+    "fastembed>=0.9.1",
     "httpx>=0.28.1",
     "kubernetes>=37.0.1",
     "mcp>=2.3.0",
@@ -50,7 +51,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "T20", "S", "N", "ASYNC",
 ignore = ["S603", "S607"]  # subprocess with fixed arg lists to kubectl/helm is intended
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106"]
+"tests/**" = ["S101", "S105", "S106", "E501"]
 "scripts/**" = ["T20"]
 
 [tool.ruff.lint.flake8-tidy-imports]
@@ -63,7 +64,7 @@ mypy_path = "src,."
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["kubernetes.*", "testcontainers.*"]
+module = ["kubernetes.*", "testcontainers.*", "drain3.*", "fastembed.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
