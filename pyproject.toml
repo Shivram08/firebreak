@@ -79,7 +79,7 @@ markers = [
 ]
 
 [tool.importlinter]
-root_packages = ["firebreak", "faults"]
+root_packages = ["firebreak", "faults", "pipelines"]
 
 [[tool.importlinter.contracts]]
 name = "Agents and tools never import the fault harness (hard rule 5)"

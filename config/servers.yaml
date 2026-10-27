@@ -13,6 +13,8 @@ backends:
   elasticsearch_url: https://127.0.0.1:19200
   neo4j_uri: bolt://127.0.0.1:17687
   qdrant_url: http://127.0.0.1:16333
+  # Harness/pipeline only (build_topology); no tool server reads Jaeger.
+  jaeger_url: http://127.0.0.1:17686/jaeger/ui
 
 # Sandbox namespace every tool is pinned to.
 namespace: otel-demo

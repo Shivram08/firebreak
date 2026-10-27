@@ -61,6 +61,9 @@ SECRET_KEYS = [
     "GT_WRITER_PASSWORD",
     "GT_READER_PASSWORD",
     "APP_DB_PASSWORD",
+    "NEO4J_PASSWORD",
+    "QDRANT_API_KEY",
+    "QDRANT_READ_ONLY_API_KEY",
 ]
 
 # (namespace, existing ClusterIP service, port, nodePort) -> 127.0.0.1 via infra/kind/cluster.yaml

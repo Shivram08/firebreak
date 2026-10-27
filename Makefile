@@ -4,7 +4,7 @@
 lint:
 	uv run ruff check .
 	uv run ruff format --check .
-	uv run mypy --strict src faults scripts
+	uv run mypy --strict src faults scripts pipelines
 	uv run lint-imports
 
 test:

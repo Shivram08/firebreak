@@ -74,15 +74,43 @@ opentelemetry-collector:
         logs:
           log_record:
             - resource.attributes["service.name"] == "otelcol-contrib"
+      # k8s_attributes can't associate some pods (cart, quote), so their telemetry
+      # had no k8s.namespace.name and every namespace-pinned tool query missed them.
+      # Everything this collector receives over OTLP is from otel-demo, so fill the
+      # attribute only where it is missing; other namespaces keep their real value.
+      resource/default_namespace:
+        attributes:
+          - key: k8s.namespace.name
+            value: otel-demo
+            action: insert
     service:
       pipelines:
-        logs:
-          # Chart's processor list, plus the filter (lists replace, not merge).
+        # The chart's processor lists plus ours (Helm lists replace, they don't merge).
+        traces:
           processors:
             - k8s_attributes
             - memory_limiter
             - resource_detection
             - resource
+            - resource/default_namespace
+            - transform/sanitize_spans
+            - gen_ai_normalizer
+            - transform/redact_sensitive_data
+            - redaction
+        metrics:
+          processors:
+            - k8s_attributes
+            - memory_limiter
+            - resource_detection
+            - resource
+            - resource/default_namespace
+        logs:
+          processors:
+            - k8s_attributes
+            - memory_limiter
+            - resource_detection
+            - resource
+            - resource/default_namespace
             - transform/sanitize_logs
             - filter/drop_collector_logs
           exporters: [elasticsearch, debug]

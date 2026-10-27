@@ -24,6 +24,7 @@ class Backends(_Frozen):
     elasticsearch_url: str
     neo4j_uri: str
     qdrant_url: str
+    jaeger_url: str
 
 
 class ServersConfig(_Frozen):
