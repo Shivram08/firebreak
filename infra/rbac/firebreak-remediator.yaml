@@ -1,0 +1,34 @@
+# Write identity for the k8s_actions server only (hard rule 3, design §5).
+# get and patch on deployments and deployments/scale in otel-demo. Nothing else:
+# no delete, no create, no other namespaces, no CRDs. Server-side dry run uses
+# the same patch verb with dryRun=All.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: firebreak-remediator
+  namespace: firebreak
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: firebreak-remediator
+  namespace: otel-demo
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/scale"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: firebreak-remediator
+  namespace: otel-demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: firebreak-remediator
+subjects:
+  - kind: ServiceAccount
+    name: firebreak-remediator
+    namespace: firebreak

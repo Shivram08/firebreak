@@ -31,3 +31,6 @@ eval/results/**/tmp/
 .idea/
 .DS_Store
 Thumbs.db
+
+# harness state
+.firebreak/

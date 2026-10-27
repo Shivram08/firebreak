@@ -1,0 +1,65 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from firebreak.alerts.rules import (
+    AlertTracker,
+    RuleName,
+    error_ratio_query,
+    load_alerts_config,
+    p95_query,
+    threshold,
+)
+
+pytestmark = pytest.mark.unit
+
+T0 = datetime(2026, 10, 26, 12, 0, tzinfo=UTC)
+STEP = timedelta(seconds=15)
+
+
+def test_config_loads_and_queries_use_server_spans() -> None:
+    cfg = load_alerts_config()
+    assert 'span_kind="SPAN_KIND_SERVER"' in error_ratio_query(cfg)
+    assert "[2m]" in p95_query(cfg)
+    assert threshold(cfg, RuleName.error_ratio, "anything") == cfg.error_ratio.default_threshold
+
+
+def test_fires_after_consecutive_breaches_with_first_breach_as_start() -> None:
+    tracker = AlertTracker(consecutive=2)
+    alert, _ = tracker.observe("cart", RuleName.error_ratio, 0.2, 0.05, T0)
+    assert alert is None
+    alert, _ = tracker.observe("cart", RuleName.error_ratio, 0.3, 0.05, T0 + STEP)
+    assert alert is not None
+    assert alert.started_at == T0
+    assert alert.fired_at == T0 + STEP
+
+
+def test_single_spike_does_not_fire() -> None:
+    tracker = AlertTracker(consecutive=2)
+    tracker.observe("cart", RuleName.error_ratio, 0.2, 0.05, T0)
+    alert, _ = tracker.observe("cart", RuleName.error_ratio, 0.01, 0.05, T0 + STEP)
+    assert alert is None
+    alert, _ = tracker.observe("cart", RuleName.error_ratio, 0.2, 0.05, T0 + 2 * STEP)
+    assert alert is None
+
+
+def test_fires_once_then_resolves_with_hysteresis() -> None:
+    tracker = AlertTracker(consecutive=2)
+    for i in range(5):
+        tracker.observe("quote", RuleName.p95_latency_ms, 5000, 1000, T0 + i * STEP)
+    assert tracker.firing() == [("quote", RuleName.p95_latency_ms)]
+    _, resolved = tracker.observe("quote", RuleName.p95_latency_ms, 10, 1000, T0 + 5 * STEP)
+    assert not resolved
+    _, resolved = tracker.observe("quote", RuleName.p95_latency_ms, 10, 1000, T0 + 6 * STEP)
+    assert resolved
+    assert tracker.firing() == []
+
+
+def test_rules_and_services_are_tracked_independently() -> None:
+    tracker = AlertTracker(consecutive=1)
+    a, _ = tracker.observe("cart", RuleName.error_ratio, 1, 0.05, T0)
+    b, _ = tracker.observe("cart", RuleName.p95_latency_ms, 5000, 1000, T0)
+    c, _ = tracker.observe("quote", RuleName.error_ratio, 1, 0.05, T0)
+    assert a
+    assert b
+    assert c

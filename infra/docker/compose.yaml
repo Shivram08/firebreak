@@ -13,7 +13,7 @@ services:
       GT_READER_PASSWORD: ${GT_READER_PASSWORD:?set in .env}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:15432:5432"
     volumes:
       - pgdata:/var/lib/postgresql
       - ./postgres/init:/docker-entrypoint-initdb.d:ro

@@ -1,0 +1,73 @@
+# Fault catalog (design §3.3). Schema: faults/catalog.py. IDs: <class>-<target>[-<variant>].
+# Targets are deployment names in otel-demo (`kubectl --context kind-firebreak -n otel-demo get deploy`).
+# Harness rollouts must look like ordinary deploys: plausible change-cause, nothing says "fault".
+faults:
+  - id: transient_crash-cart
+    fault_class: transient_crash
+    target: cart
+    params: { mechanism: pod_kill }
+    expected_actions: [no_action]
+    remediable: false
+    slices: [headline]
+    description: One cart pod is killed; the Deployment replaces it within seconds.
+
+  - id: network_degradation-checkout-payment
+    fault_class: network_degradation
+    target: checkout
+    params: { mechanism: network_delay, peer: payment, latency_ms: 1500, jitter_ms: 200 }
+    expected_actions: [escalate]
+    remediable: false
+    slices: [headline]
+    description: Calls from checkout to payment gain ~1.5 s latency. No catalog action fixes the network.
+
+  - id: resource_saturation-recommendation
+    fault_class: resource_saturation
+    target: recommendation
+    params: { mechanism: cpu_stress, workers: 2, load_percent: 100 }
+    expected_actions: [scale_deployment]
+    remediable: true
+    slices: [headline]
+    description: CPU stress on recommendation pods drives up its latency; more replicas spread the load.
+
+  - id: deploy_regression-currency
+    fault_class: deploy_regression
+    target: currency
+    params:
+      mechanism: image_rollout
+      image: ghcr.io/open-telemetry/demo:3.1.1-currency
+      change_cause: "bump currency to 3.1.1"
+    expected_actions: [rollback_deployment]
+    remediable: true
+    slices: [headline]
+    description: A new currency image that crashes shortly after start; rolling back restores service.
+
+  - id: config_error-checkout
+    fault_class: config_error
+    target: checkout
+    params:
+      mechanism: env_rollout
+      env_name: PAYMENT_ADDR
+      env_value: "payment:8081"
+      change_cause: "checkout: point payment client at payment:8081 for port migration"
+    expected_actions: [rollback_deployment]
+    remediable: true
+    slices: [headline]
+    description: Checkout rolls out with a wrong payment address, so every charge fails.
+
+  - id: dependency_failure-quote
+    fault_class: dependency_failure
+    target: quote
+    params: { mechanism: scale_to_zero }
+    expected_actions: [scale_deployment]
+    remediable: true
+    slices: [headline]
+    description: Quote is scaled to zero. Alerts fire on its callers (shipping, checkout), not on quote.
+
+  - id: flag-payment
+    fault_class: flag
+    target: payment
+    params: { mechanism: flagd_flag, flag: paymentFailure, variant: "50%" }
+    expected_actions: [escalate]
+    remediable: false
+    slices: [warmup]
+    description: flagd makes half of payment charges fail. Error text names the flag, so this tests plumbing, not reasoning.

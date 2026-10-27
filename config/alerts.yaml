@@ -1,0 +1,24 @@
+# Alert rules (design §3.2): per-service error ratio and p95 latency over 2-minute
+# windows on span-derived RED metrics (server spans only, so Locust's client spans
+# never alert). Evaluated by firebreak.alerts.poller every 15 s; a rule fires
+# after `consecutive` breaching evaluations and resolves after the same count clear.
+# Thresholds are tuned from clean warmup windows, never from fault labels.
+prometheus_url: http://127.0.0.1:19090
+interval_s: 15
+consecutive: 2
+window: 2m
+# Below this request rate a service's ratios are noise; skip it.
+min_rps: 0.05
+
+error_ratio:
+  calls_metric: traces_span_metrics_calls_total
+  server_selector: 'span_kind="SPAN_KIND_SERVER"'
+  error_selector: 'status_code="STATUS_CODE_ERROR"'
+  default_threshold: 0.05
+  per_service: {}
+
+p95_latency_ms:
+  bucket_metric: traces_span_metrics_duration_milliseconds_bucket
+  server_selector: 'span_kind="SPAN_KIND_SERVER"'
+  default_threshold: 1000
+  per_service: {}

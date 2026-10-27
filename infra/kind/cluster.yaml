@@ -1,7 +1,8 @@
 # kind cluster for the firebreak sandbox. Context name becomes `kind-firebreak`.
 # Single node to fit the laptop budget (docs/adr/0001, design §3.1).
-# Port mappings are fixed at creation time; they expose the NodePorts in
-# infra/kind/nodeports.yaml on 127.0.0.1 for the host-run MCP servers.
+# Port mappings are fixed at creation time; they expose the NodePort services
+# that scripts/sandbox.py creates (HOST_PORTS) on 127.0.0.1 for the host-run
+# MCP servers. Host ports sit in 1xxxx to avoid clashing with other local stacks.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: firebreak
@@ -9,8 +10,8 @@ nodes:
   - role: control-plane
     image: kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
     extraPortMappings:
-      - { containerPort: 30090, hostPort: 9090, listenAddress: "127.0.0.1" }   # Prometheus
-      - { containerPort: 30920, hostPort: 9200, listenAddress: "127.0.0.1" }   # Elasticsearch
-      - { containerPort: 30686, hostPort: 16686, listenAddress: "127.0.0.1" }  # Jaeger query
-      - { containerPort: 30080, hostPort: 8080, listenAddress: "127.0.0.1" }   # frontend-proxy
-      - { containerPort: 30089, hostPort: 8089, listenAddress: "127.0.0.1" }   # Locust UI
+      - { containerPort: 30090, hostPort: 19090, listenAddress: "127.0.0.1" }   # Prometheus
+      - { containerPort: 30920, hostPort: 19200, listenAddress: "127.0.0.1" }   # Elasticsearch
+      - { containerPort: 30686, hostPort: 17686, listenAddress: "127.0.0.1" }  # Jaeger query
+      - { containerPort: 30080, hostPort: 18080, listenAddress: "127.0.0.1" }   # frontend-proxy
+      - { containerPort: 30089, hostPort: 18089, listenAddress: "127.0.0.1" }   # Locust UI

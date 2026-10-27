@@ -15,6 +15,7 @@ import secrets
 import ssl
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,12 @@ from firebreak.common.kube import helm_cmd, kubectl_cmd
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = ROOT / ".env"
 KIND_CONFIG = ROOT / "infra" / "kind" / "cluster.yaml"
+# Fault images, built locally and loaded into kind (never pushed): tag -> build dir.
+HARNESS_IMAGES = {
+    "ghcr.io/open-telemetry/demo:3.1.1-currency": ROOT / "faults/images/currency-regression",
+}
 HELM_DIR = ROOT / "infra" / "helm"
+RBAC_DIR = ROOT / "infra" / "rbac"
 COMPOSE = [
     "docker",
     "compose",
@@ -119,6 +125,12 @@ def env() -> None:
     typer.echo(f"wrote {len(missing)} secret(s) to {ENV_FILE.name}")
 
 
+def harness_images() -> None:
+    for tag, context in HARNESS_IMAGES.items():
+        run(["docker", "build", "-q", "-t", tag, str(context)], timeout=600)
+        run(["kind", "load", "docker-image", tag, "--name", CLUSTER], timeout=600)
+
+
 def create_cluster() -> None:
     clusters = run(["kind", "get", "clusters"]).split()
     if CLUSTER in clusters:
@@ -136,6 +148,11 @@ def namespaces() -> None:
             "annotate", "namespace", "otel-demo", "chaos-mesh.org/inject=enabled", "--overwrite"
         )
     )
+
+
+def rbac() -> None:
+    for manifest in sorted(RBAC_DIR.glob("*.yaml")):
+        kube_apply(manifest.read_text())
 
 
 def app_secrets(cfg: dict[str, str]) -> None:
@@ -253,7 +270,7 @@ def es_admin(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
     )
     auth = base64.b64encode(b"elastic:" + base64.b64decode(raw)).decode()
     req = urllib.request.Request(
-        f"https://127.0.0.1:9200{path}",
+        f"https://127.0.0.1:19200{path}",
         method=method,
         data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": f"Basic {auth}", "Content-Type": "application/json"},
@@ -265,7 +282,26 @@ def es_admin(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
         return json.loads(resp.read() or b"null")
 
 
+def wait_for_host_port(url: str, timeout_s: float = 120) -> None:
+    """A fresh NodePort accepts connections before kube-proxy forwards them; wait for a reply."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            urllib.request.urlopen(url, context=ctx, timeout=5).close()  # noqa: S310
+            return
+        except urllib.error.HTTPError:
+            return  # any HTTP status (e.g. 401) means the backend answered
+        except (urllib.error.URLError, OSError):
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(3)
+
+
 def es_index_template() -> None:
+    wait_for_host_port("https://127.0.0.1:19200/")
     # Single node: replicas would leave every log index yellow.
     es_admin(
         "PUT",
@@ -281,7 +317,9 @@ def up() -> None:
     cfg = read_env()
     run([*COMPOSE, "up", "-d", "--wait"], timeout=300)
     create_cluster()
+    harness_images()
     namespaces()
+    rbac()
     app_secrets(cfg)
     helm_repos()
     install_chaos_mesh()
@@ -317,7 +355,7 @@ def status() -> None:
     buckets = by_service["aggregations"]["svc"]["buckets"]
     typer.echo("logs by service: " + ", ".join(f"{b['key']}={b['doc_count']}" for b in buckets))
     with urllib.request.urlopen(
-        "http://127.0.0.1:9090/api/v1/label/__name__/values", timeout=30
+        "http://127.0.0.1:19090/api/v1/label/__name__/values", timeout=30
     ) as resp:
         names = json.loads(resp.read())["data"]
     span_metrics = sorted(n for n in names if "span_metrics" in n or "spanmetrics" in n)

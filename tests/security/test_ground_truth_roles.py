@@ -1,16 +1,12 @@
 """Hard rule 5: only the harness writes ground truth, only the scorer reads it."""
 
-from collections.abc import Iterator
-from pathlib import Path
-
 import psycopg
 import pytest
 from testcontainers.community.postgres import PostgresContainer
 
-pytestmark = pytest.mark.integration
+from tests.conftest import pg_conninfo
 
-PG_DIR = Path(__file__).resolve().parents[2] / "infra" / "docker" / "postgres"
-PASSWORDS = {"gt_writer": "w-pw", "gt_reader": "r-pw", "firebreak_app": "a-pw"}
+pytestmark = pytest.mark.integration
 
 INSERT = """
 INSERT INTO ground_truth.faults
@@ -20,31 +16,13 @@ VALUES ('r1', 'transient_crash-cart', 'transient_crash', 'cart', 'pod_kill', now
 """
 
 
-@pytest.fixture(scope="module")
-def pg() -> Iterator[PostgresContainer]:
-    container = (
-        PostgresContainer(
-            "postgres:18", username="firebreak_admin", password="admin-pw", dbname="firebreak"
-        )
-        .with_env("GT_WRITER_PASSWORD", PASSWORDS["gt_writer"])
-        .with_env("GT_READER_PASSWORD", PASSWORDS["gt_reader"])
-        .with_env("APP_DB_PASSWORD", PASSWORDS["firebreak_app"])
-        .with_volume_mapping(str(PG_DIR / "init"), "/docker-entrypoint-initdb.d", "ro")
-        .with_volume_mapping(str(PG_DIR / "sql"), "/firebreak-sql", "ro")
-    )
-    with container:
-        yield container
+@pytest.fixture
+def pg(firebreak_pg: PostgresContainer) -> PostgresContainer:
+    return firebreak_pg
 
 
 def _connect(pg: PostgresContainer, role: str) -> psycopg.Connection[tuple[object, ...]]:
-    return psycopg.connect(
-        host=pg.get_container_host_ip(),
-        port=int(pg.get_exposed_port(5432)),
-        dbname="firebreak",
-        user=role,
-        password=PASSWORDS[role],
-        autocommit=True,
-    )
+    return psycopg.connect(pg_conninfo(pg, role), autocommit=True)
 
 
 def test_writer_can_record_and_clear(pg: PostgresContainer) -> None:
