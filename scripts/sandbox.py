@@ -17,6 +17,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -79,7 +80,14 @@ def run(
 ) -> str:
     typer.echo(f"$ {' '.join(cmd)}")
     proc = subprocess.run(
-        cmd, input=stdin, capture_output=True, text=True, timeout=timeout, check=False
+        cmd,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        check=False,
     )
     if check and proc.returncode != 0:
         typer.echo(proc.stdout + proc.stderr, err=True)
@@ -223,6 +231,40 @@ def install_elasticsearch() -> None:
     raise typer.Exit(1)
 
 
+def _demo_images() -> list[str]:
+    rendered = run(
+        helm_cmd(
+            "template", "otel-demo", "open-telemetry/opentelemetry-demo",
+            "--version", OTEL_DEMO_VERSION, "-n", "otel-demo",
+            "-f", str(HELM_DIR / "otel-demo" / "values.yaml"),
+        )
+    )  # fmt: skip
+    images: set[str] = set()
+    for doc in yaml.safe_load_all(rendered):
+        pod = (doc or {}).get("spec", {}).get("template", {}).get("spec", {})
+        for c in pod.get("containers", []) + pod.get("initContainers", []):
+            images.add(c["image"])
+    return sorted(images)
+
+
+def preload_images() -> None:
+    """Pull demo images inside the kind node, in parallel, before the install.
+
+    The kubelet pulls one image at a time, which blows the Deployments'
+    10-minute progress deadline on a cold cluster. `kind load` from the host
+    is not an option: Docker Desktop's containerd store keeps multi-platform
+    indexes without the other platforms' layers, and the import fails.
+    """
+    node = f"{CLUSTER}-control-plane"
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(
+            pool.map(
+                lambda img: run(["docker", "exec", node, "crictl", "pull", img], timeout=900),
+                _demo_images(),
+            )
+        )
+
+
 def install_otel_demo() -> None:
     run(
         helm_cmd(
@@ -301,12 +343,32 @@ def wait_for_host_port(url: str, timeout_s: float = 120) -> None:
 
 
 def es_index_template() -> None:
+    """Daily `sandbox-logs-YYYY.MM.DD` data streams with ES's built-in OTel mappings.
+
+    The exporter's otel mode bulk-writes with require_data_stream=true, so a plain
+    index template gets 404s. The components mirror the built-in
+    `logs-otel@template`, minus its `@custom` hooks.
+    """
     wait_for_host_port("https://127.0.0.1:19200/")
-    # Single node: replicas would leave every log index yellow.
     es_admin(
         "PUT",
         "/_index_template/sandbox-logs",
-        {"index_patterns": ["sandbox-logs-*"], "template": {"settings": {"number_of_replicas": 0}}},
+        {
+            "index_patterns": ["sandbox-logs-*"],
+            "data_stream": {},
+            "priority": 200,
+            "composed_of": [
+                "logs@mappings",
+                "logs@settings",
+                "otel@mappings",
+                "otel@settings",
+                "logs-otel@mappings",
+                "semconv-resource-to-ecs@mappings",
+                "ecs@mappings",
+            ],
+            # Single node: replicas would leave every log index yellow.
+            "template": {"settings": {"number_of_replicas": 0}},
+        },
     )
 
 
@@ -326,6 +388,7 @@ def up() -> None:
     install_elasticsearch()
     host_ports("elastic")
     es_index_template()
+    preload_images()
     install_otel_demo()
     host_ports("otel-demo")
     typer.echo("sandbox up; run `make status` to check logs and metrics are flowing")
@@ -352,7 +415,7 @@ def status() -> None:
             "aggs": {"svc": {"terms": {"field": "resource.attributes.service.name", "size": 50}}},
         },
     )
-    buckets = by_service["aggregations"]["svc"]["buckets"]
+    buckets = by_service.get("aggregations", {}).get("svc", {}).get("buckets", [])
     typer.echo("logs by service: " + ", ".join(f"{b['key']}={b['doc_count']}" for b in buckets))
     with urllib.request.urlopen(
         "http://127.0.0.1:19090/api/v1/label/__name__/values", timeout=30

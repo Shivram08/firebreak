@@ -27,6 +27,11 @@ opentelemetry-collector:
           name: es-collector-credentials
           key: password
   config:
+    receivers:
+      # kind's kubelet serving cert has no IP SANs, so verification always fails
+      # and pod CPU/memory metrics (needed to see resource_saturation) never arrive.
+      kubeletstats:
+        insecure_skip_verify: true
     exporters:
       # The chart's `opensearch` exporter stays defined but unused: `null` here
       # does not delete it (the collector chart merges config in a template).
@@ -42,9 +47,35 @@ opentelemetry-collector:
           enabled: true
           prefix_separator: "-"
           date_format: "%Y.%m.%d"
+        # The default batch waits for 1 MB or 10 s. Low-volume services then hit
+        # their SDK's 10 s export deadline first and the batch is rejected with
+        # `context canceled`. Flush fast and never block the sender.
+        sending_queue:
+          enabled: true
+          wait_for_result: false
+          block_on_overflow: false
+          queue_size: 1000
+          batch:
+            flush_timeout: 2s
+    processors:
+      # The collector ships its own logs back through this pipeline. Its exporter
+      # errors would be indexed as sandbox logs: a feedback loop, and noise.
+      filter/drop_collector_logs:
+        error_mode: ignore
+        logs:
+          log_record:
+            - resource.attributes["service.name"] == "otelcol-contrib"
     service:
       pipelines:
         logs:
+          # Chart's processor list, plus the filter (lists replace, not merge).
+          processors:
+            - k8s_attributes
+            - memory_limiter
+            - resource_detection
+            - resource
+            - transform/sanitize_logs
+            - filter/drop_collector_logs
           exporters: [elasticsearch, debug]
 
 opensearch:

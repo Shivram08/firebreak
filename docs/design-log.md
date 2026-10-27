@@ -43,3 +43,22 @@ Open questions:
 
 Gotchas:
 - A freshly created NodePort accepts TCP on the Docker Desktop port forward before kube-proxy forwards it; the first TLS handshake died with `UNEXPECTED_EOF`. `wait_for_host_port()` now polls until any HTTP reply arrives.
+
+## 2026-10-26: P0 telemetry plumbing fixes (live)
+
+First bring-up: 24/24 demo pods ready, kind node at ~5.3 GB of the 11 GB Docker cap. Logs and metrics needed four fixes before they were trustworthy:
+
+1. **Cold-cluster image pulls blew the 10-minute progress deadline.** The kubelet pulls one image at a time; kafka waited 10 minutes in the queue. Tried pulling on the host and `kind load`-ing the images (which would also survive `make down`): this fails on Docker Desktop's containerd image store, where multi-platform indexes lack the other platforms' layers and `ctr import --all-platforms` reports "digest not found". Fix: `preload_images()` runs `crictl pull` inside the node, 6 at a time, for every image in `helm template`.
+2. **ES rejected every log write with 404 `index_not_found_exception`.** The exporter's otel mode bulk-writes with `require_data_stream=true`. `sandbox-logs` is now a data-stream template (priority 200) composed from the same built-in components as ES's `logs-otel@template`, minus the `@custom` hooks. Indices are daily data streams `sandbox-logs-YYYY.MM.DD`.
+3. **Low-volume services' logs were silently dropped.** The ES exporter's default batch waits for 1 MB or 10 s; the SDKs' 10 s OTLP deadline expires first, and the batch fails with `context canceled`. Only 8 services had logs, and product-catalog was losing ~95%. Fix: `flush_timeout: 2s`, `wait_for_result: false`, `block_on_overflow: false`. Now all 15 application services ship logs, and the SDK export timeouts are gone.
+4. **The collector indexed its own logs**, including its exporter errors (256 of ~400 docs in 3 minutes, a feedback loop). A `filter/drop_collector_logs` processor removes `service.name == otelcol-contrib`.
+
+Also: `kubeletstats` couldn't verify kind's kubelet cert (no IP SANs), so there were no pod CPU/memory metrics at all, and resource_saturation would have been invisible. `insecure_skip_verify` on that receiver only.
+
+Other notes:
+- Windows `subprocess(text=True)` decodes as cp1252 and silently lost a command's output to a `UnicodeDecodeError` in the reader thread. All subprocess calls now set `encoding="utf-8", errors="replace"`.
+- Scripts that import `faults` run as `python -m scripts.<name>` (`scripts/` is a package); `python scripts/x.py` puts `scripts/` on sys.path rather than the repo root.
+- Span metrics are as expected: `traces_span_metrics_calls_total` and `traces_span_metrics_duration_milliseconds_bucket`, with `service_name`, `span_kind`, and `status_code`. 14 services emit server spans.
+
+For P1:
+- **Prometheus also holds Chaos Mesh metrics** (`k8s_deployment_name="chaos-controller-manager"`, from kubeletstats). Hard rule 5: the metrics server's `query_promql` and every built-in query must pin `k8s_namespace_name="otel-demo"` (or the server-span selector), not just a job allowlist, and needs a security test.

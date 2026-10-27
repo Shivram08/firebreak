@@ -50,7 +50,13 @@ class InjectionError(RuntimeError):
 
 def kubectl(*args: str, stdin: str | None = None, timeout: float = 120) -> str:
     proc = subprocess.run(
-        kubectl_cmd(*args), input=stdin, capture_output=True, text=True, timeout=timeout
+        kubectl_cmd(*args),
+        input=stdin,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
     )
     if proc.returncode != 0:
         raise InjectionError(f"kubectl {' '.join(args)}: {proc.stderr.strip()}")

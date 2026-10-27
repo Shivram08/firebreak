@@ -17,6 +17,8 @@ def can_i(who: str, verb: str, resource: str, namespace: str) -> bool:
         kubectl_cmd("auth", "can-i", verb, resource, "-n", namespace, "--as", who),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
         check=False,
     )

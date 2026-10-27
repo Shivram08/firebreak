@@ -1,7 +1,7 @@
 """P0 exit measurements (design §3.2, §11).
 
-    uv run python scripts/measure_alerts.py warmup --minutes 20
-    uv run python scripts/measure_alerts.py detect [--fault <id> ...]
+    uv run python -m scripts.measure_alerts warmup --minutes 20
+    uv run python -m scripts.measure_alerts detect [--fault <id> ...]
 
 `warmup` runs the alert rules over a clean window and reports false alerts.
 `detect` injects each non-transient fault, records time to the first new alert
