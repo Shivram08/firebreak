@@ -35,6 +35,8 @@ SERVER_MODULES = {
     "k8s_read": "firebreak.tools.k8s_read.server",
     "metrics": "firebreak.tools.metrics.server",
     "logs": "firebreak.tools.logs.server",
+    "topology": "firebreak.tools.topology.server",
+    "knowledge": "firebreak.tools.knowledge.server",
 }
 
 app = typer.Typer(no_args_is_help=True)

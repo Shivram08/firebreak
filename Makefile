@@ -1,5 +1,5 @@
 # Recipes are single commands so they run under cmd.exe (native Windows) and sh alike.
-.PHONY: lint test env up down status faults inject clear
+.PHONY: lint test env up down status faults inject clear servers pipelines
 
 lint:
 	uv run ruff check .
@@ -30,3 +30,9 @@ inject:
 
 clear:
 	uv run python -m faults.cli clear
+
+servers:
+	uv run python -m scripts.servers run
+
+pipelines:
+	uv run python -m scripts.pipelines

@@ -40,6 +40,10 @@ dev = [
     "testcontainers>=4.15.0",
     "types-pyyaml>=6.0.12.20260906",
 ]
+pipelines = [
+    "pandas>=3.1.0",
+    "pyarrow>=26.0.0",
+]
 
 [tool.ruff]
 line-length = 100
@@ -53,6 +57,9 @@ ignore = ["S603", "S607"]  # subprocess with fixed arg lists to kubectl/helm is 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "E501"]
 "scripts/**" = ["T20"]
+# pipelines: `functions as F` is the PySpark idiom (N812); DuckDB views cannot take bound
+# parameters, so constant warehouse paths are interpolated (S608).
+"pipelines/**" = ["E501", "N812", "S608"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -64,7 +71,7 @@ mypy_path = "src,."
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["kubernetes.*", "testcontainers.*", "drain3.*", "fastembed.*"]
+module = ["kubernetes.*", "testcontainers.*", "drain3.*", "fastembed.*", "pandas.*", "pyspark.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -89,3 +96,5 @@ forbidden_modules = ["faults"]
 
 [tool.uv]
 link-mode = "copy"
+# pipelines: pandas/pyarrow for PySpark applyInPandas (also used by host unit tests)
+default-groups = ["dev", "pipelines"]
